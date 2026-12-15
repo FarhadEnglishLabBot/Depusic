@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11110f">
+  <meta name="description" content="Depusic — a classic, personal music experience.">
+  <title>Depusic — Music for every mood</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="Depusic home">
+        <span class="brand-mark">D</span><span>DEPUSIC</span>
+      </a>
+      <p class="side-label">MENU</p>
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="home"><span>⌂</span> Home</button>
+        <button class="nav-item" data-view="library"><span>▤</span> Your Library</button>
+        <button class="nav-item" data-view="lyrics"><span>≋</span> Lyrics</button>
+        <button class="nav-item" data-view="favorites"><span>♡</span> Favorites</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="mini-note"><span class="gold-dot"></span><span>Your music. Your mood.</span></div>
+        <button id="installBtn" class="install-btn" hidden>Install Depusic</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">D</span> DEPUSIC</div>
+        <div class="greeting"><span class="eyebrow">YOUR PERSONAL SOUNDTRACK</span><h1 id="pageTitle">Good evening.</h1></div>
+        <div class="top-actions">
+          <button class="icon-btn" id="searchToggle" aria-label="Search">⌕</button>
+          <button class="avatar" aria-label="Depusic profile">D</button>
+        </div>
+      </header>
+
+      <section id="searchPanel" class="search-panel" hidden>
+        <input id="searchInput" type="search" placeholder="Search your library..." autocomplete="off">
+      </section>
+
+      <section id="homeView" class="view">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <span class="eyebrow gold-text">A CLASSIC WAY TO LISTEN</span>
+            <h2>Let the music<br><em>say it all.</em></h2>
+            <p>A quiet place for the songs that mean something.</p>
+            <div class="hero-actions">
+              <button class="primary-btn" id="chooseMusicBtn">＋ Add your music</button>
+              <button class="text-btn" id="openLyricsBtn">Explore lyrics <span>↗</span></button>
+            </div>
+          </div>
+          <div class="hero-art">
+            <div class="art-glow"></div>
+            <div class="vinyl"><div class="vinyl-center"><span>D</span></div></div>
+            <div class="art-caption"><span>DEPUSIC EDITION</span><span>NO. 001</span></div>
+          </div>
+        </div>
+
+        <div class="section-heading">
+          <div><span class="eyebrow">YOUR COLLECTION</span><h3>Recently added</h3></div>
+          <button class="subtle-link" data-go="library">View library <span>→</span></button>
+        </div>
+        <div id="recentList" class="track-list empty-list">
+          <div class="empty-state"><span class="empty-icon">♫</span><strong>Your collection starts here</strong><p>Add audio files from your phone or paste a direct audio URL.</p></div>
+        </div>
+        <div class="section-heading online-heading">
+          <div><span class="eyebrow">LISTEN FROM A LINK</span><h3>Online stream</h3></div>
+        </div>
+        <form id="streamForm" class="stream-form">
+          <input id="streamUrl" type="url" placeholder="Paste a direct audio URL (MP3, M4A, OGG...)" required>
+          <button class="outline-btn" type="submit">Play stream</button>
+        </form>
+        <p class="fine-print">Only use direct audio links you have permission to access. Some websites do not allow playback outside their own player.</p>
+      </section>
+
+      <section id="libraryView" class="view" hidden>
+        <div class="section-heading page-section-heading">
+          <div><span class="eyebrow">ALL YOUR SOUNDS</span><h3>Your Library</h3></div>
+          <button class="primary-btn small" id="libraryAddBtn">＋ Add music</button>
+        </div>
+        <div id="libraryList" class="track-list empty-list">
+          <div class="empty-state"><span class="empty-icon">▤</span><strong>No tracks yet</strong><p>Choose music stored on your device to begin.</p></div>
+        </div>
+      </section>
+
+      <section id="lyricsView" class="view" hidden>
+        <div class="lyrics-layout">
+          <div class="lyrics-intro"><span class="eyebrow gold-text">WORDS BEHIND THE MUSIC</span><h2>Every line<br><em>has a feeling.</em></h2><p>Find lyrics for the track you're listening to.</p></div>
+          <div class="lyrics-card">
+            <div class="lyrics-card-top"><span class="eyebrow">NOW PLAYING</span><span class="live-indicator">● READY</span></div>
+            <h3 id="lyricsTrackTitle">No track selected</h3>
+            <p id="lyricsTrackArtist">Play a song to look up its lyrics.</p>
+            <button id="findLyricsBtn" class="primary-btn">Find lyrics</button>
+            <div id="lyricsContent" class="lyrics-content"><p class="lyrics-placeholder">Your lyrics will appear here.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="favoritesView" class="view" hidden>
+        <div class="section-heading page-section-heading"><div><span class="eyebrow">SAVED WITH LOVE</span><h3>Favorites</h3></div></div>
+        <div id="favoritesList" class="track-list empty-list"><div class="empty-state"><span class="empty-icon">♡</span><strong>No favorites yet</strong><p>Tap the heart beside a track to save it here.</p></div></div>
+      </section>
+      <input id="fileInput" type="file" accept="audio/*" multiple hidden>
+    </main>
+  </div>
+
+  <footer class="player" id="player">
+    <div class="now-playing">
+      <div class="cover-thumb" id="playerCover">♫</div>
+      <div class="track-meta"><strong id="playerTitle">Nothing playing</strong><span id="playerArtist">Choose a track to begin</span></div>
+      <button id="favoriteCurrent" class="heart-btn" aria-label="Add to favorites">♡</button>
+    </div>
+    <div class="player-center">
+      <div class="controls">
+        <button class="control-btn" id="prevBtn" aria-label="Previous">↶</button>
+        <button class="play-btn" id="playBtn" aria-label="Play">▶</button>
+        <button class="control-btn" id="nextBtn" aria-label="Next">↷</button>
+      </div>
+      <div class="timeline"><span id="currentTime">0:00</span><input id="seekBar" type="range" min="0" max="1000" value="0"><span id="duration">0:00</span></div>
+    </div>
+    <div class="player-extra">
+      <button class="extra-btn" id="playerLyricsBtn" title="Lyrics">≋</button>
+      <span class="volume-icon">◖</span><input id="volumeBar" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
+    </div>
+  </footer>
+
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button class="active" data-view="home">⌂<span>Home</span></button>
+    <button data-view="library">▤<span>Library</span></button>
+    <button data-view="lyrics">≋<span>Lyrics</span></button>
+    <button data-view="favorites">♡<span>Saved</span></button>
+  </nav>
+
+  <audio id="audio" preload="metadata"></audio>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

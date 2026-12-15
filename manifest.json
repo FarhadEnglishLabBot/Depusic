@@ -1,0 +1,19 @@
+{
+  "name": "Depusic — Music for every mood",
+  "short_name": "Depusic",
+  "description": "A classic, personal music player.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#11110f",
+  "theme_color": "#11110f",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./assets/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
