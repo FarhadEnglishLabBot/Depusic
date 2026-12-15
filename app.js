@@ -6,7 +6,10 @@ const state = {
   current: -1,
   view: 'home',
   deferredInstall: null,
-  lyrics: []
+  lyrics: [],
+  translations: [],
+  translationOn: false,
+  translationBusy: false
 };
 
 const $ = id => document.getElementById(id);
@@ -52,7 +55,9 @@ function addTrack(track) {
   state.tracks.push(track);
   render();
 
-  if (state.current < 0) playTrack(0);
+  if (state.current < 0) {
+    playTrack(0);
+  }
 
   toast('Track added to your library.');
 }
@@ -66,7 +71,8 @@ function renderList(target, tracks) {
         <span class="empty-icon">♫</span>
         <strong>Nothing here yet</strong>
         <p>Add music to start building your collection.</p>
-      </div>`;
+      </div>
+    `;
     return;
   }
 
@@ -86,7 +92,8 @@ function renderList(target, tracks) {
         <button class="row-heart ${t.favorite ? 'saved' : ''}" data-fav="${i}" aria-label="Favorite">
           ${t.favorite ? '♥' : '♡'}
         </button>
-      </div>`;
+      </div>
+    `;
   }).join('');
 }
 
@@ -113,11 +120,13 @@ function playTrack(index) {
   state.current = index;
   audio.src = t.url;
 
-  audio.play().then(() => {
-    $('playBtn').textContent = 'Ⅱ';
-  }).catch(() => {
-    toast('Playback could not start. Tap play to try again.');
-  });
+  audio.play()
+    .then(() => {
+      $('playBtn').textContent = 'Ⅱ';
+    })
+    .catch(() => {
+      toast('Playback could not start. Tap play to try again.');
+    });
 
   updatePlayer();
   findLyrics(false);
@@ -130,10 +139,16 @@ function updatePlayer() {
   $('playerArtist').textContent = t ? t.artist : 'Choose a track to begin';
 
   $('lyricsTrackTitle').textContent = t ? t.title : 'No track selected';
-  $('lyricsTrackArtist').textContent = t ? t.artist : 'Play a song to look up its lyrics.';
+  $('lyricsTrackArtist').textContent = t
+    ? t.artist
+    : 'Play a song to look up its lyrics.';
 
   $('favoriteCurrent').textContent = t && t.favorite ? '♥' : '♡';
-  $('favoriteCurrent').classList.toggle('saved', !!(t && t.favorite));
+
+  $('favoriteCurrent').classList.toggle(
+    'saved',
+    !!(t && t.favorite)
+  );
 }
 
 function toggleFavorite(index) {
@@ -141,6 +156,7 @@ function toggleFavorite(index) {
   if (!t) return;
 
   t.favorite = !t.favorite;
+
   render();
   updatePlayer();
 }
@@ -209,7 +225,9 @@ $('playBtn').onclick = () => {
   }
 
   if (audio.paused) {
-    audio.play().then(() => $('playBtn').textContent = 'Ⅱ');
+    audio.play().then(() => {
+      $('playBtn').textContent = 'Ⅱ';
+    });
   } else {
     audio.pause();
     $('playBtn').textContent = '▶';
@@ -235,8 +253,13 @@ $('favoriteCurrent').onclick = () => {
 $('playerLyricsBtn').onclick = () => switchView('lyrics');
 $('openLyricsBtn').onclick = () => switchView('lyrics');
 
-audio.addEventListener('play', () => $('playBtn').textContent = 'Ⅱ');
-audio.addEventListener('pause', () => $('playBtn').textContent = '▶');
+audio.addEventListener('play', () => {
+  $('playBtn').textContent = 'Ⅱ';
+});
+
+audio.addEventListener('pause', () => {
+  $('playBtn').textContent = '▶';
+});
 
 audio.addEventListener('loadedmetadata', () => {
   $('duration').textContent = fmt(audio.duration);
@@ -321,19 +344,15 @@ function normalizeForMatch(value) {
     .trim();
 }
 
-const lyricsHeaders = {
-  'X-User-Agent': 'Depusic/1.2 (https://farhadenglishlab.github.io/Depusic/)'
-};
-
-async function lyricsRequest(endpoint, params) {
-  const url = 'https://lrclib.net/api/' +
-    endpoint + '?' + new URLSearchParams(params).toString();
+async function requestLyricsSearch(params) {
+  const url = 'https://lrclib.net/api/search?' +
+    new URLSearchParams(params).toString();
 
   const response = await fetch(url, {
-    headers: lyricsHeaders
+    headers: {
+      'X-User-Agent': 'Depusic/1.1 (https://farhadenglishlab.github.io/Depusic/)'
+    }
   });
-
-  if (response.status === 404) return null;
 
   if (!response.ok) {
     throw new Error('Lyrics service unavailable (' + response.status + ')');
@@ -354,28 +373,20 @@ function chooseLyricsResult(results, title, artist) {
   const wantedTitle = normalizeForMatch(title);
   const wantedArtist = normalizeForMatch(artist);
 
-  const ranked = results.map(item => {
-    const gotTitle = normalizeForMatch(item.trackName || '');
+  return results.map(item => {
+    const gotTitle = normalizeForMatch(item.trackName || item.name || '');
     const gotArtist = normalizeForMatch(item.artistName || '');
 
     let score = 0;
 
-    if (gotTitle === wantedTitle) {
-      score += 100;
-    } else if (
-      gotTitle && wantedTitle &&
-      (gotTitle.includes(wantedTitle) || wantedTitle.includes(gotTitle))
-    ) {
+    if (gotTitle === wantedTitle) score += 100;
+    else if (gotTitle.includes(wantedTitle) || wantedTitle.includes(gotTitle)) {
       score += 45;
     }
 
     if (wantedArtist && wantedArtist !== 'unknown artist') {
-      if (gotArtist === wantedArtist) {
-        score += 60;
-      } else if (
-        gotArtist &&
-        (gotArtist.includes(wantedArtist) || wantedArtist.includes(gotArtist))
-      ) {
+      if (gotArtist === wantedArtist) score += 60;
+      else if (gotArtist.includes(wantedArtist) || wantedArtist.includes(gotArtist)) {
         score += 25;
       }
     }
@@ -384,11 +395,109 @@ function chooseLyricsResult(results, title, artist) {
     if (item.plainLyrics) score += 3;
 
     return { item, score };
-  }).sort((a, b) => b.score - a.score);
+  }).sort((a, b) => b.score - a.score)[0]?.item || null;
+}
 
-  return ranked[0] && ranked[0].score >= 45
-    ? ranked[0].item
-    : null;
+function renderLyrics() {
+  const content = $('lyricsContent');
+
+  if (!state.lyrics.length) {
+    content.innerHTML = '<p class="lyrics-placeholder">Lyrics are not available.</p>';
+    return;
+  }
+
+  content.innerHTML = state.lyrics.map((line, i) => `
+    <div class="lyric-row" data-lyric="${i}">
+      <span class="lyric-line">${escapeHtml(line.text)}</span>
+      ${
+        state.translationOn && state.translations[i]
+          ? `<span class="lyric-translation">${escapeHtml(state.translations[i])}</span>`
+          : ''
+      }
+    </div>
+  `).join('');
+
+  highlightLyric();
+}
+
+async function translateLyrics() {
+  if (!state.lyrics.length) {
+    toast('Load lyrics first.');
+    return;
+  }
+
+  if (state.translationBusy) return;
+
+  if (state.translationOn) {
+    state.translationOn = false;
+
+    $('translateLyricsBtn').setAttribute('aria-pressed', 'false');
+    $('translateLyricsBtn').textContent = 'ترجمه فارسی';
+
+    renderLyrics();
+    return;
+  }
+
+  if (state.translations.length === state.lyrics.length) {
+    state.translationOn = true;
+
+    $('translateLyricsBtn').setAttribute('aria-pressed', 'true');
+    $('translateLyricsBtn').textContent = 'پنهان کردن ترجمه';
+
+    renderLyrics();
+    return;
+  }
+
+  state.translationBusy = true;
+  $('translateLyricsBtn').disabled = true;
+  $('translateLyricsBtn').textContent = 'در حال ترجمه…';
+
+  try {
+    const lines = state.lyrics.map(x => x.text);
+    const translated = [];
+
+    for (let i = 0; i < lines.length; i += 8) {
+      const chunk = lines.slice(i, i + 8);
+
+      const url =
+        'https://translate.googleapis.com/translate_a/single' +
+        '?client=gtx&sl=auto&tl=fa&dt=t&q=' +
+        encodeURIComponent(chunk.join('\n'));
+
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error('Translation unavailable');
+      }
+
+      const data = await response.json();
+
+      const joined = (data[0] || [])
+        .map(part => part[0] || '')
+        .join('');
+
+      const parts = joined.split(/\n/);
+
+      chunk.forEach((line, j) => {
+        translated.push(parts[j] || '');
+      });
+    }
+
+    state.translations = translated;
+    state.translationOn = true;
+
+    $('translateLyricsBtn').setAttribute('aria-pressed', 'true');
+    $('translateLyricsBtn').textContent = 'پنهان کردن ترجمه';
+
+    renderLyrics();
+
+  } catch (err) {
+    toast('ترجمه فعلاً در دسترس نیست.');
+    $('translateLyricsBtn').textContent = 'تلاش دوباره برای ترجمه';
+  } finally {
+    state.translationBusy = false;
+    $('translateLyricsBtn').disabled = false;
+  }
 }
 
 async function findLyrics(showMessage = true) {
@@ -404,28 +513,32 @@ async function findLyrics(showMessage = true) {
   content.innerHTML = '<p class="lyrics-placeholder">Searching for lyrics…</p>';
 
   state.lyrics = [];
+  state.translations = [];
+  state.translationOn = false;
+
+  $('translateLyricsBtn').hidden = true;
+  $('translateLyricsBtn').textContent = 'ترجمه فارسی';
+  $('translateLyricsBtn').setAttribute('aria-pressed', 'false');
 
   const title = cleanMeta(t.title);
   const artist = cleanMeta(t.artist);
 
   try {
-    let match = null;
+    let results = [];
 
-    // First: exact search by title and artist
-    if (artist && artist !== 'Unknown artist') {
-      try {
-        match = await lyricsRequest('get', {
-          track_name: title,
-          artist_name: artist
-        });
-      } catch (e) {
-        // Continue with search if exact lookup fails
-      }
+    try {
+      results = await requestLyricsSearch({
+        track_name: title,
+        artist_name: artist
+      });
+    } catch (e) {
+      // Try broad search below.
     }
 
-    // Second: search by title and artist
+    let match = chooseLyricsResult(results, title, artist);
+
     if (!match) {
-      const results = await lyricsRequest('search', {
+      results = await requestLyricsSearch({
         q: [title, artist === 'Unknown artist' ? '' : artist]
           .filter(Boolean)
           .join(' ')
@@ -434,12 +547,8 @@ async function findLyrics(showMessage = true) {
       match = chooseLyricsResult(results, title, artist);
     }
 
-    // Third: search by title only
     if (!match) {
-      const results = await lyricsRequest('search', {
-        q: title
-      });
-
+      results = await requestLyricsSearch({ q: title });
       match = chooseLyricsResult(results, title, artist);
     }
 
@@ -448,13 +557,15 @@ async function findLyrics(showMessage = true) {
       return;
     }
 
-    // Synchronized lyrics
     if (match.syncedLyrics) {
       state.lyrics = match.syncedLyrics
         .split(/\r?\n/)
         .flatMap(line => {
           const found = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
-          const text = line.replace(/\[\d+:\d+(?:\.\d+)?\]/g, '').trim();
+
+          const text = line
+            .replace(/\[\d+:\d+(?:\.\d+)?\]/g, '')
+            .trim();
 
           return found.map(m => ({
             time: Number(m[1]) * 60 + Number(m[2]),
@@ -463,33 +574,28 @@ async function findLyrics(showMessage = true) {
         })
         .sort((a, b) => a.time - b.time);
 
-      if (state.lyrics.length) {
-        content.innerHTML = state.lyrics.map((line, i) => `
-          <span class="lyric-line" data-lyric="${i}">
-            ${escapeHtml(line.text)}
-          </span>
-        `).join('');
-
-        highlightLyric();
-
-      } else if (match.plainLyrics) {
-        content.textContent = match.plainLyrics;
-
-      } else {
-        content.innerHTML = '<p class="lyrics-placeholder">Lyrics are not available.</p>';
-      }
-
     } else {
-      content.textContent = match.plainLyrics;
+      state.lyrics = match.plainLyrics
+        .split(/\r?\n/)
+        .filter(line => line.trim())
+        .map(text => ({
+          time: 0,
+          text
+        }));
+    }
+
+    if (state.lyrics.length) {
+      $('translateLyricsBtn').hidden = false;
+      renderLyrics();
+    } else {
+      content.innerHTML = '<p class="lyrics-placeholder">Lyrics are not available.</p>';
     }
 
     if (showMessage) toast('Lyrics loaded.');
 
   } catch (err) {
-    content.innerHTML = `
-      <p class="lyrics-placeholder">
-        Could not reach the lyrics service. Check your connection and try again.
-      </p>`;
+    content.innerHTML =
+      '<p class="lyrics-placeholder">Could not reach the lyrics service. Check your connection and try again.</p>';
 
     if (showMessage) toast('Lyrics lookup failed.');
   }
@@ -522,6 +628,7 @@ function highlightLyric() {
 }
 
 $('findLyricsBtn').onclick = () => findLyrics(true);
+$('translateLyricsBtn').onclick = translateLyrics;
 
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
