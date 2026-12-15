@@ -4,6 +4,18 @@
 @media(max-width:850px){.app-shell{grid-template-columns:190px 1fr}.sidebar{padding:25px 15px}.main{padding:27px 25px 135px}.hero-grid{grid-template-columns:1fr .8fr}.hero-copy{padding:28px}.hero-copy h2{font-size:43px}.player{padding:10px 16px;grid-template-columns:1fr 1.1fr;gap:15px}.player-extra{display:none}}
 @media(max-width:620px){body{padding-bottom:150px}.app-shell{display:block;min-height:100vh}.sidebar{display:none}.main{padding:20px 17px 170px}.topbar{margin-bottom:24px;align-items:center}.mobile-brand{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:2px;font-weight:700}.mobile-brand .brand-mark{width:29px;height:29px;font-size:18px}.greeting{display:none}.top-actions{margin-left:auto}.hero-grid{grid-template-columns:1fr;min-height:0}.hero-copy{padding:30px 25px 12px}.hero-copy h2{font-size:46px}.hero-art{min-height:205px}.vinyl{width:155px}.art-caption{bottom:12px}.section-heading h3{font-size:23px}.stream-form{flex-direction:column}.stream-form .outline-btn{padding:12px}.lyrics-layout{grid-template-columns:1fr;gap:10px;padding-top:0}.lyrics-intro{padding:12px 0}.lyrics-intro h2{font-size:42px;margin:10px 0}.lyrics-card{padding:20px}.player{height:82px;bottom:57px;grid-template-columns:1fr auto;padding:8px 13px;gap:8px}.now-playing{gap:8px}.cover-thumb{width:40px;height:40px}.track-meta strong{max-width:145px;font-size:11px}.track-meta span{font-size:9px}.heart-btn{font-size:17px}.player-center{width:auto}.controls{gap:13px;margin:0}.control-btn{font-size:17px}.play-btn{width:37px;height:37px}.timeline{position:absolute;left:0;right:0;bottom:0;gap:0}.timeline span{display:none}.timeline input{width:100%;height:2px}.player-extra{display:none}.mobile-nav{display:grid;position:fixed;z-index:11;bottom:0;left:0;right:0;height:58px;background:#141410;border-top:1px solid var(--line);grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom)}.mobile-nav button{background:none;border:0;color:#898578;font-size:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.mobile-nav button span{font-size:9px}.mobile-nav button.active{color:var(--gold)}.toast{bottom:150px}.online-heading{margin-top:28px}}
 
-/* Synchronized lyrics: keep the active line visually clear while it follows playback. */
-.lyric-line{scroll-margin:45% 0;}
-.lyrics-content{scroll-behavior:smooth;}
+/* Depusic lyric experience update */
+.lyrics-card{background:linear-gradient(155deg,#1d1d19,#151512);border-color:#39372e;}
+.lyrics-card h3{color:#fffdf7;}
+.lyrics-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px;}
+.lyrics-actions #findLyricsBtn{margin:0;}
+.translate-btn{border:1px solid #75603b;background:transparent;color:var(--gold2);border-radius:7px;padding:12px 16px;font-size:12px;font-weight:600;}
+.translate-btn[aria-pressed="true"]{background:#30291c;border-color:var(--gold);}
+.translate-btn:disabled{opacity:.65;}
+.lyrics-content{max-height:min(58vh,620px);padding:18px 12px 24px 2px;line-height:1.55;font-family:'DM Sans',sans-serif;font-size:clamp(17px,2vw,21px);text-align:center;scroll-behavior:smooth;}
+.lyric-row{padding:10px 8px 13px;transition:opacity .25s,transform .25s;}
+.lyric-line{display:block;color:#f5f3ed;font-weight:500;line-height:1.55;transition:color .25s,opacity .25s;}
+.lyric-row.active .lyric-line{color:var(--gold2);font-weight:700;}
+.lyric-translation{display:block;margin-top:5px;color:#aaa69b;font-family:Tahoma,Arial,sans-serif;font-size:14px;line-height:1.9;direction:rtl;}
+.lyric-row.active .lyric-translation{color:#d8c59d;}
+@media(max-width:620px){.lyrics-content{max-height:52vh;padding:14px 5px 20px;font-size:18px;}.lyric-row{padding:9px 5px 12px;}.lyric-translation{font-size:13px;}}
