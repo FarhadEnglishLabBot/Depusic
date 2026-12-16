@@ -84,7 +84,7 @@ button{cursor:pointer;color:inherit}
 /* Lyrics display */
 .lyrics-content{max-height:min(58vh,620px);padding:18px 12px 24px 2px;line-height:1.55;font-family:'DM Sans',sans-serif;font-size:clamp(17px,2vw,21px);text-align:center;scroll-behavior:smooth;overflow:auto;white-space:pre-wrap;margin-top:25px}
 .lyrics-placeholder{color:#777469;font-size:13px}
-.lyric-row{padding:3px 5px;transition:opacity .25s,transform .25s}
+.lyric-row{padding:10px 8px 13px;transition:opacity .25s,transform .25s}
 .lyric-line{display:block;color:var(--inactive-lyric-color,#f5f3ed);font-weight:500;line-height:1.55;transition:color .25s,opacity .25s}
 .lyric-row.active .lyric-line{color:var(--active-lyric-color,var(--gold2));font-weight:700}
 .lyric-translation{display:block;margin-top:5px;color:#aaa69b;font-family:Tahoma,Arial,sans-serif;font-size:14px;line-height:1.9;direction:rtl}
@@ -146,9 +146,8 @@ body{padding-bottom:150px}
 .lyrics-intro{padding:12px 0}
 .lyrics-intro h2{font-size:42px;margin:10px 0}
 .lyrics-card{padding:20px}
-.lyrics-content{max-height:52vh;padding:14px 5px 20px;font-size:18px;line-height:1.55}
-.lyric-row{padding:3px 5px}
-.lyric-line{line-height:1.55}
+.lyrics-content{max-height:52vh;padding:14px 5px 20px;font-size:18px}
+.lyric-row{padding:9px 5px 12px}
 .lyric-translation{font-size:13px}
 .player{height:82px;bottom:57px;grid-template-columns:1fr auto;padding:8px 13px;gap:8px}
 .now-playing{gap:8px}
