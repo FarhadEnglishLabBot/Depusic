@@ -22,6 +22,7 @@
         <button class="nav-item" data-view="library"><span>▤</span> Your Library</button>
         <button class="nav-item" data-view="lyrics"><span>≋</span> Lyrics</button>
         <button class="nav-item" data-view="favorites"><span>♡</span> Favorites</button>
+        <button class="nav-item" data-view="settings"><span>⚙</span> Settings</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="mini-note"><span class="gold-dot"></span><span>Your music. Your mood.</span></div>
@@ -105,9 +106,68 @@
       </section>
 
       <section id="favoritesView" class="view" hidden>
-        <div class="section-heading page-section-heading"><div><span class="eyebrow">SAVED WITH LOVE</span><h3>Favorites</h3></div></div>
-        <div id="favoritesList" class="track-list empty-list"><div class="empty-state"><span class="empty-icon">♡</span><strong>No favorites yet</strong><p>Tap the heart beside a track to save it here.</p></div></div>
+        <div class="section-heading page-section-heading">
+          <div><span class="eyebrow">SAVED WITH LOVE</span><h3>Favorites</h3></div>
+        </div>
+        <div id="favoritesList" class="track-list empty-list">
+          <div class="empty-state"><span class="empty-icon">♡</span><strong>No favorites yet</strong><p>Tap the heart beside a track to save it here.</p></div>
+        </div>
       </section>
+
+      <section id="settingsView" class="view" hidden>
+        <div class="section-heading page-section-heading">
+          <div>
+            <span class="eyebrow">MAKE IT YOURS</span>
+            <h3>Settings</h3>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-heading">
+            <span class="settings-icon">≋</span>
+            <div>
+              <h3>Lyrics appearance</h3>
+              <p>Choose how your lyrics look while listening.</p>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label for="lyricsStyle">Lyrics display style</label>
+            <select id="lyricsStyle" class="settings-select">
+              <option value="full">Full Lyrics — متن کامل</option>
+              <option value="three-line">Three Lines — سه خطی</option>
+              <option value="single-line">Single Line — تک خطی</option>
+              <option value="typewriter">Typewriter — تایپ شونده</option>
+              <option value="karaoke" disabled>Karaoke — کلمه به کلمه (به زودی)</option>
+            </select>
+            <p class="setting-help">You can change the display style whenever you want.</p>
+          </div>
+
+          <div class="setting-group">
+            <label>Active lyric color</label>
+            <p class="setting-help">The color of the line currently being sung.</p>
+            <div class="color-setting">
+              <input id="activeLyricColor" type="color" value="#e1c58b" aria-label="Active lyric color">
+              <span id="activeColorValue">#E1C58B</span>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label>Inactive lyric color</label>
+            <p class="setting-help">The color of the other lyrics.</p>
+            <div class="color-setting">
+              <input id="inactiveLyricColor" type="color" value="#f5f3ed" aria-label="Inactive lyric color">
+              <span id="inactiveColorValue">#F5F3ED</span>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button id="saveLyricsSettings" class="primary-btn" type="button">Save settings</button>
+            <button id="resetLyricsSettings" class="outline-btn" type="button">Reset</button>
+          </div>
+        </div>
+      </section>
+
       <input id="fileInput" type="file" accept="audio/*" multiple hidden>
     </main>
   </div>
@@ -137,6 +197,7 @@
     <button data-view="library">▤<span>Library</span></button>
     <button data-view="lyrics">≋<span>Lyrics</span></button>
     <button data-view="favorites">♡<span>Saved</span></button>
+    <button data-view="settings">⚙<span>Settings</span></button>
   </nav>
 
   <audio id="audio" preload="metadata"></audio>
