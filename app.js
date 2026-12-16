@@ -569,19 +569,18 @@ function getActiveLyricIndex() {
     }
   }
 
-  // Before the first timed line, use the first line.
   return active === -1 ? 0 : active;
 }
 
 function scrollActiveLyric(row, content, style) {
   if (!row || !content) return;
 
-  const contentRect = content.getBoundingClientRect();
-  const rowRect = row.getBoundingClientRect();
-
   if (style === 'three-line') {
     return;
   }
+
+  const contentRect = content.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
 
   if (style === 'single-line' || style === 'typewriter') {
     const rowCenter = row.offsetTop + row.offsetHeight / 2;
@@ -589,8 +588,6 @@ function scrollActiveLyric(row, content, style) {
     return;
   }
 
-  // Full lyrics: keep all lines rendered and only scroll
-  // when the active line moves outside the visible area.
   const above = rowRect.top < contentRect.top + 12;
   const below = rowRect.bottom > contentRect.bottom - 12;
 
@@ -612,9 +609,6 @@ function highlightLyric() {
   let firstVisible = 0;
   let lastVisible = state.lyrics.length - 1;
 
-  // Three Lines: calculate a window of exactly three
-  // consecutive lines, keeping the active line in the middle
-  // whenever possible.
   if (style === 'three-line') {
     const maxStart = Math.max(0, state.lyrics.length - 3);
 
@@ -627,6 +621,20 @@ function highlightLyric() {
       state.lyrics.length - 1,
       firstVisible + 2
     );
+
+    // Force ordinary block layout in Three Lines mode.
+    // This prevents flex distribution from stretching the gaps.
+    content.style.display = 'block';
+    content.style.flexDirection = 'initial';
+    content.style.justifyContent = 'initial';
+    content.style.alignItems = 'initial';
+    content.style.gap = '0';
+  } else {
+    content.style.display = '';
+    content.style.flexDirection = '';
+    content.style.justifyContent = '';
+    content.style.alignItems = '';
+    content.style.gap = '';
   }
 
   rows.forEach((el, index) => {
@@ -636,11 +644,24 @@ function highlightLyric() {
 
     if (style === 'three-line') {
       visible = index >= firstVisible && index <= lastVisible;
-    } else if (style === 'single-line' || style === 'typewriter') {
-      visible = isActive;
+
+      // Compact, consistent spacing between the three lines.
+      el.style.margin = '0';
+      el.style.padding = '5px 8px';
+      el.style.height = 'auto';
+      el.style.minHeight = '0';
+      el.style.flex = 'none';
+      el.style.position = 'static';
+    } else {
+      el.style.margin = '';
+      el.style.padding = '';
+      el.style.height = '';
+      el.style.minHeight = '';
+      el.style.flex = '';
+      el.style.position = '';
     }
 
-    el.style.display = visible ? '' : 'none';
+    el.style.display = visible ? 'block' : 'none';
     el.classList.toggle('active', isActive);
 
     const lineElement = el.querySelector('.lyric-line');
@@ -794,9 +815,7 @@ async function findLyrics(showMessage = true) {
         track_name: title,
         artist_name: artist
       });
-    } catch (e) {
-      // Try broad search below.
-    }
+    } catch (e) {}
 
     let match = chooseLyricsResult(results, title, artist);
 
