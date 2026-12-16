@@ -541,7 +541,6 @@ function renderLyrics() {
   }
 
   content.scrollTop = 0;
-
   content.innerHTML = state.lyrics.map((line, i) => `
     <div class="lyric-row" data-lyric="${i}">
       <span class="lyric-line">${escapeHtml(line.text)}</span>
@@ -556,35 +555,74 @@ function renderLyrics() {
   highlightLyric();
 }
 
+// زمان شروع هر خط
+function getLyricStartTime(index) {
+  const line = state.lyrics[index];
+
+  if (Number.isFinite(line?.time)) {
+    return line.time;
+  }
+
+  if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
+    return 0;
+  }
+
+  return (audio.duration * index) / state.lyrics.length;
+}
+
+// زمان پایان هر خط
+function getLyricEndTime(index) {
+  if (index + 1 < state.lyrics.length) {
+    return getLyricStartTime(index + 1);
+  }
+
+  if (
+    !Number.isFinite(state.lyrics[index]?.time) &&
+    Number.isFinite(audio.duration) &&
+    audio.duration > 0
+  ) {
+    return audio.duration;
+  }
+
+  return getLyricStartTime(index) + 4;
+}
+
+// تشخیص خط فعال
 function getActiveLyricIndex() {
   if (!state.lyrics.length) return -1;
 
-  let active = -1;
+  if (
+    !Number.isFinite(state.lyrics[0]?.time) &&
+    (!Number.isFinite(audio.duration) || audio.duration <= 0)
+  ) {
+    return 0;
+  }
+
+  let active = 0;
 
   for (let i = 0; i < state.lyrics.length; i++) {
-    if (state.lyrics[i].time <= audio.currentTime) {
+    if (getLyricStartTime(i) <= audio.currentTime) {
       active = i;
     } else {
       break;
     }
   }
 
-  return active === -1 ? 0 : active;
+  return active;
 }
 
+// اسکرول خودکار
 function scrollActiveLyric(row, content, style) {
-  if (!row || !content) return;
-
-  if (style === 'three-line') {
-    return;
-  }
+  if (!row || !content || style === 'three-line') return;
 
   const contentRect = content.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
 
   if (style === 'single-line' || style === 'typewriter') {
-    const rowCenter = row.offsetTop + row.offsetHeight / 2;
-    content.scrollTop = rowCenter - content.clientHeight / 2;
+    const targetTop =
+      row.offsetTop - (content.clientHeight - row.offsetHeight) / 2;
+
+    content.scrollTop = Math.max(0, targetTop);
     return;
   }
 
@@ -598,6 +636,7 @@ function scrollActiveLyric(row, content, style) {
   }
 }
 
+// نمایش و برجسته‌سازی متن
 function highlightLyric() {
   if (!state.lyrics.length) return;
 
@@ -622,78 +661,57 @@ function highlightLyric() {
       firstVisible + 2
     );
 
-    // Force ordinary block layout in Three Lines mode.
-    // This prevents flex distribution from stretching the gaps.
-    content.style.display = 'block';
-    content.style.flexDirection = 'initial';
-    content.style.justifyContent = 'initial';
-    content.style.alignItems = 'initial';
-    content.style.gap = '0';
-  } else {
-    content.style.display = '';
-    content.style.flexDirection = '';
-    content.style.justifyContent = '';
-    content.style.alignItems = '';
-    content.style.gap = '';
+  } else if (style === 'single-line' || style === 'typewriter') {
+    firstVisible = active;
+    lastVisible = active;
   }
 
-  rows.forEach((el, index) => {
+  rows.forEach((row, index) => {
     const isActive = index === active;
+    const visible = index >= firstVisible && index <= lastVisible;
 
-    let visible = true;
+    row.style.display = visible ? 'block' : 'none';
+    row.classList.toggle('active', isActive);
 
     if (style === 'three-line') {
-      visible = index >= firstVisible && index <= lastVisible;
-
-      // Compact, consistent spacing between the three lines.
-      el.style.margin = '0';
-      el.style.padding = '5px 8px';
-      el.style.height = 'auto';
-      el.style.minHeight = '0';
-      el.style.flex = 'none';
-      el.style.position = 'static';
+      row.style.padding = '2px 8px';
+      row.style.margin = '0';
     } else {
-      el.style.margin = '';
-      el.style.padding = '';
-      el.style.height = '';
-      el.style.minHeight = '';
-      el.style.flex = '';
-      el.style.position = '';
+      row.style.padding = '';
+      row.style.margin = '';
     }
 
-    el.style.display = visible ? 'block' : 'none';
-    el.classList.toggle('active', isActive);
-
-    const lineElement = el.querySelector('.lyric-line');
+    const lineElement = row.querySelector('.lyric-line');
 
     if (!lineElement) return;
 
     if (style === 'typewriter' && isActive) {
-      const line = state.lyrics[index];
-      const nextLine = state.lyrics[index + 1];
-
-      const start = line.time || 0;
-      const end = nextLine && nextLine.time > start
-        ? nextLine.time
-        : start + 4;
+      const start = getLyricStartTime(index);
+      const end = Math.max(start + 0.1, getLyricEndTime(index));
 
       const progress = Math.max(
         0,
-        Math.min(1, (audio.currentTime - start) / (end - start))
+        Math.min(
+          1,
+          (audio.currentTime - start) / (end - start)
+        )
       );
 
-      const visibleCharacters = Math.max(
-        1,
-        Math.ceil(line.text.length * progress)
+      const visibleCharacters = Math.ceil(
+        state.lyrics[index].text.length * progress
       );
 
-      lineElement.textContent = line.text.slice(0, visibleCharacters);
+      lineElement.textContent =
+        state.lyrics[index].text.slice(0, visibleCharacters);
+
     } else {
       lineElement.textContent = state.lyrics[index].text;
     }
   });
 
-  const activeRow = content.querySelector(`[data-lyric="${active}"]`);
+  const activeRow = content.querySelector(
+    `[data-lyric="${active}"]`
+  );
 
   if (activeRow) {
     scrollActiveLyric(activeRow, content, style);
@@ -861,7 +879,7 @@ async function findLyrics(showMessage = true) {
         .split(/\r?\n/)
         .filter(line => line.trim())
         .map(text => ({
-          time: 0,
+          time: null,
           text
         }));
     }
