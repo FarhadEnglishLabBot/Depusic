@@ -1,3 +1,4 @@
+
 const audio = document.getElementById('audio');
 const fileInput = document.getElementById('fileInput');
 
@@ -539,6 +540,8 @@ function renderLyrics() {
     return;
   }
 
+  content.scrollTop = 0;
+
   content.innerHTML = state.lyrics.map((line, i) => `
     <div class="lyric-row" data-lyric="${i}">
       <span class="lyric-line">${escapeHtml(line.text)}</span>
@@ -553,40 +556,99 @@ function renderLyrics() {
   highlightLyric();
 }
 
-function highlightLyric() {
-  if (!state.lyrics.length) return;
+function getActiveLyricIndex() {
+  if (!state.lyrics.length) return -1;
 
   let active = -1;
 
-  state.lyrics.forEach((line, i) => {
-    if (line.time <= audio.currentTime) active = i;
-  });
+  for (let i = 0; i < state.lyrics.length; i++) {
+    if (state.lyrics[i].time <= audio.currentTime) {
+      active = i;
+    } else {
+      break;
+    }
+  }
 
-  const rows = document.querySelectorAll('[data-lyric]');
+  // Before the first timed line, use the first line.
+  return active === -1 ? 0 : active;
+}
+
+function scrollActiveLyric(row, content, style) {
+  if (!row || !content) return;
+
+  const contentRect = content.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+
+  if (style === 'three-line') {
+    return;
+  }
+
+  if (style === 'single-line' || style === 'typewriter') {
+    const rowCenter = row.offsetTop + row.offsetHeight / 2;
+    content.scrollTop = rowCenter - content.clientHeight / 2;
+    return;
+  }
+
+  // Full lyrics: keep all lines rendered and only scroll
+  // when the active line moves outside the visible area.
+  const above = rowRect.top < contentRect.top + 12;
+  const below = rowRect.bottom > contentRect.bottom - 12;
+
+  if (above) {
+    content.scrollTop -= contentRect.top - rowRect.top + 12;
+  } else if (below) {
+    content.scrollTop += rowRect.bottom - contentRect.bottom + 12;
+  }
+}
+
+function highlightLyric() {
+  if (!state.lyrics.length) return;
+
+  const content = $('lyricsContent');
+  const rows = content.querySelectorAll('[data-lyric]');
   const style = state.settings.style;
+  const active = getActiveLyricIndex();
 
-  rows.forEach(el => {
-    const index = Number(el.dataset.lyric);
-    const line = state.lyrics[index];
+  let firstVisible = 0;
+  let lastVisible = state.lyrics.length - 1;
+
+  // Three Lines: calculate a window of exactly three
+  // consecutive lines, keeping the active line in the middle
+  // whenever possible.
+  if (style === 'three-line') {
+    const maxStart = Math.max(0, state.lyrics.length - 3);
+
+    firstVisible = Math.min(
+      Math.max(0, active - 1),
+      maxStart
+    );
+
+    lastVisible = Math.min(
+      state.lyrics.length - 1,
+      firstVisible + 2
+    );
+  }
+
+  rows.forEach((el, index) => {
     const isActive = index === active;
-
-    el.classList.toggle('active', isActive);
 
     let visible = true;
 
     if (style === 'three-line') {
-      visible = Math.abs(index - active) <= 1;
-    }
-
-    if (style === 'single-line' || style === 'typewriter') {
+      visible = index >= firstVisible && index <= lastVisible;
+    } else if (style === 'single-line' || style === 'typewriter') {
       visible = isActive;
     }
 
     el.style.display = visible ? '' : 'none';
+    el.classList.toggle('active', isActive);
 
     const lineElement = el.querySelector('.lyric-line');
 
-    if (style === 'typewriter' && isActive && lineElement) {
+    if (!lineElement) return;
+
+    if (style === 'typewriter' && isActive) {
+      const line = state.lyrics[index];
       const nextLine = state.lyrics[index + 1];
 
       const start = line.time || 0;
@@ -605,23 +667,16 @@ function highlightLyric() {
       );
 
       lineElement.textContent = line.text.slice(0, visibleCharacters);
-    } else if (lineElement) {
-      lineElement.textContent = line.text;
-    }
-
-    if (isActive && visible && el.dataset.scrolled !== '1') {
-      el.dataset.scrolled = '1';
-
-      el.scrollIntoView({
-        block: style === 'three-line' ? 'center' : 'nearest',
-        behavior: 'smooth'
-      });
-    }
-
-    if (!isActive) {
-      delete el.dataset.scrolled;
+    } else {
+      lineElement.textContent = state.lyrics[index].text;
     }
   });
+
+  const activeRow = content.querySelector(`[data-lyric="${active}"]`);
+
+  if (activeRow) {
+    scrollActiveLyric(activeRow, content, style);
+  }
 }
 
 /* TRANSLATION */
