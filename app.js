@@ -19,6 +19,8 @@ const state = {
   translationBusy: false,
   settings: { ...DEFAULT_SETTINGS }
 };
+let lyricsRequestId = 0;
+let translationRequestId = 0;
 
 const $ = id => document.getElementById(id);
 
