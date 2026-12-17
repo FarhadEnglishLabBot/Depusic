@@ -730,30 +730,30 @@ async function translateLyrics() {
 
   if (state.translationOn) {
     state.translationOn = false;
-
     $('translateLyricsBtn').setAttribute('aria-pressed', 'false');
     $('translateLyricsBtn').textContent = 'ترجمه فارسی';
-
     renderLyrics();
     return;
   }
 
   if (state.translations.length === state.lyrics.length) {
     state.translationOn = true;
-
     $('translateLyricsBtn').setAttribute('aria-pressed', 'true');
     $('translateLyricsBtn').textContent = 'پنهان کردن ترجمه';
-
     renderLyrics();
     return;
   }
+
+  const requestId = ++translationRequestId;
+  const lyricsAtStart = state.lyrics;
+  const trackAtStart = current();
+  const lines = lyricsAtStart.map(x => x.text);
 
   state.translationBusy = true;
   $('translateLyricsBtn').disabled = true;
   $('translateLyricsBtn').textContent = 'در حال ترجمه…';
 
   try {
-    const lines = state.lyrics.map(x => x.text);
     const translated = [];
 
     for (let i = 0; i < lines.length; i += 8) {
@@ -766,11 +766,23 @@ async function translateLyrics() {
 
       const response = await fetch(url);
 
+      if (
+        requestId !== translationRequestId ||
+        current() !== trackAtStart ||
+        state.lyrics !== lyricsAtStart
+      ) return;
+
       if (!response.ok) {
         throw new Error('Translation unavailable');
       }
 
       const data = await response.json();
+
+      if (
+        requestId !== translationRequestId ||
+        current() !== trackAtStart ||
+        state.lyrics !== lyricsAtStart
+      ) return;
 
       const joined = (data[0] || [])
         .map(part => part[0] || '')
@@ -783,6 +795,12 @@ async function translateLyrics() {
       });
     }
 
+    if (
+      requestId !== translationRequestId ||
+      current() !== trackAtStart ||
+      state.lyrics !== lyricsAtStart
+    ) return;
+
     state.translations = translated;
     state.translationOn = true;
 
@@ -792,11 +810,19 @@ async function translateLyrics() {
     renderLyrics();
 
   } catch (err) {
-    toast('ترجمه فعلاً در دسترس نیست.');
-    $('translateLyricsBtn').textContent = 'تلاش دوباره برای ترجمه';
+    if (
+      requestId === translationRequestId &&
+      current() === trackAtStart &&
+      state.lyrics === lyricsAtStart
+    ) {
+      toast('ترجمه فعلاً در دسترس نیست.');
+      $('translateLyricsBtn').textContent = 'تلاش دوباره برای ترجمه';
+    }
   } finally {
-    state.translationBusy = false;
-    $('translateLyricsBtn').disabled = false;
+    if (requestId === translationRequestId) {
+      state.translationBusy = false;
+      $('translateLyricsBtn').disabled = false;
+    }
   }
 }
 
@@ -810,9 +836,17 @@ async function findLyrics(showMessage = true) {
     return;
   }
 
+  const requestId = ++lyricsRequestId;
+
+  // Cancel any translation belonging to the previous lyrics.
+  ++translationRequestId;
+  state.translationBusy = false;
+  $('translateLyricsBtn').disabled = false;
+
   const content = $('lyricsContent');
 
-  content.innerHTML = '<p class="lyrics-placeholder">Searching for lyrics…</p>';
+  content.innerHTML =
+    '<p class="lyrics-placeholder">Searching for lyrics…</p>';
 
   state.lyrics = [];
   state.translations = [];
@@ -825,6 +859,9 @@ async function findLyrics(showMessage = true) {
   const title = cleanMeta(t.title);
   const artist = cleanMeta(t.artist);
 
+  const requestIsCurrent = () =>
+    requestId === lyricsRequestId && current() === t;
+
   try {
     let results = [];
 
@@ -835,6 +872,8 @@ async function findLyrics(showMessage = true) {
       });
     } catch (e) {}
 
+    if (!requestIsCurrent()) return;
+
     let match = chooseLyricsResult(results, title, artist);
 
     if (!match) {
@@ -844,16 +883,24 @@ async function findLyrics(showMessage = true) {
           .join(' ')
       });
 
+      if (!requestIsCurrent()) return;
+
       match = chooseLyricsResult(results, title, artist);
     }
 
     if (!match) {
       results = await requestLyricsSearch({ q: title });
+
+      if (!requestIsCurrent()) return;
+
       match = chooseLyricsResult(results, title, artist);
     }
 
+    if (!requestIsCurrent()) return;
+
     if (!match || (!match.syncedLyrics && !match.plainLyrics)) {
-      content.innerHTML = '<p class="lyrics-placeholder">No lyrics found for this track.</p>';
+      content.innerHTML =
+        '<p class="lyrics-placeholder">No lyrics found for this track.</p>';
       return;
     }
 
@@ -884,16 +931,21 @@ async function findLyrics(showMessage = true) {
         }));
     }
 
+    if (!requestIsCurrent()) return;
+
     if (state.lyrics.length) {
       $('translateLyricsBtn').hidden = false;
       renderLyrics();
     } else {
-      content.innerHTML = '<p class="lyrics-placeholder">Lyrics are not available.</p>';
+      content.innerHTML =
+        '<p class="lyrics-placeholder">Lyrics are not available.</p>';
     }
 
     if (showMessage) toast('Lyrics loaded.');
 
   } catch (err) {
+    if (!requestIsCurrent()) return;
+
     content.innerHTML =
       '<p class="lyrics-placeholder">Could not reach the lyrics service. Check your connection and try again.</p>';
 
