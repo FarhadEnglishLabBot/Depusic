@@ -22,6 +22,113 @@ const state = {
 let lyricsRequestId = 0;
 let translationRequestId = 0;
 
+/* LOCAL MUSIC DATABASE */
+
+const DB_NAME = 'DepusicDatabase';
+const DB_VERSION = 1;
+const STORE_NAME = 'tracks';
+
+let musicDB = null;
+
+function openMusicDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+    request.onupgradeneeded = event => {
+      const db = event.target.result;
+
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, {
+          keyPath: 'id',
+          autoIncrement: true
+        });
+      }
+    };
+
+    request.onsuccess = event => {
+      musicDB = event.target.result;
+      resolve(musicDB);
+    };
+
+    request.onerror = () => {
+      reject(request.error);
+    };
+  });
+}
+
+function saveTrackToDB(track) {
+  return new Promise((resolve, reject) => {
+    const transaction = musicDB.transaction(
+      STORE_NAME,
+      'readwrite'
+    );
+
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.add(track);
+
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+
+    request.onerror = () => {
+      reject(request.error);
+    };
+  });
+}
+
+function getAllTracksFromDB() {
+  return new Promise((resolve, reject) => {
+    const transaction = musicDB.transaction(
+      STORE_NAME,
+      'readonly'
+    );
+
+    const request = transaction
+      .objectStore(STORE_NAME)
+      .getAll();
+
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+
+    request.onerror = () => {
+      reject(request.error);
+    };
+  });
+}
+
+function updateTrackInDB(track) {
+  return new Promise((resolve, reject) => {
+    const transaction = musicDB.transaction(
+      STORE_NAME,
+      'readwrite'
+    );
+
+    const request = transaction
+      .objectStore(STORE_NAME)
+      .put(track);
+
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function deleteTrackFromDB(id) {
+  return new Promise((resolve, reject) => {
+    const transaction = musicDB.transaction(
+      STORE_NAME,
+      'readwrite'
+    );
+
+    const request = transaction
+      .objectStore(STORE_NAME)
+      .delete(id);
+
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
 const $ = id => document.getElementById(id);
 
 const fmt = s => {
