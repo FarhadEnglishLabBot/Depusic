@@ -19,6 +19,7 @@ const state = {
   translationBusy: false,
   settings: { ...DEFAULT_SETTINGS }
 };
+
 let lyricsRequestId = 0;
 let translationRequestId = 0;
 
@@ -29,9 +30,17 @@ const DB_VERSION = 1;
 const STORE_NAME = 'tracks';
 
 let musicDB = null;
+let dbReady = null;
+
+const activeObjectURLs = new Set();
 
 function openMusicDB() {
   return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) {
+      reject(new Error('IndexedDB is not supported.'));
+      return;
+    }
+
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     request.onupgradeneeded = event => {
@@ -47,103 +56,207 @@ function openMusicDB() {
 
     request.onsuccess = event => {
       musicDB = event.target.result;
+
+      musicDB.onversionchange = () => {
+        musicDB.close();
+        musicDB = null;
+      };
+
       resolve(musicDB);
     };
 
     request.onerror = () => {
-      reject(request.error);
+      reject(request.error || new Error('Database could not be opened.'));
+    };
+
+    request.onblocked = () => {
+      reject(new Error('Database opening was blocked.'));
     };
   });
 }
 
 function saveTrackToDB(track) {
   return new Promise((resolve, reject) => {
-    const transaction = musicDB.transaction(
-      STORE_NAME,
-      'readwrite'
-    );
+    if (!musicDB) {
+      reject(new Error('Database is not available.'));
+      return;
+    }
 
-    const store = transaction.objectStore(STORE_NAME);
-    const request = store.add(track);
+    const transaction = musicDB.transaction(STORE_NAME, 'readwrite');
+    const request = transaction.objectStore(STORE_NAME).add(track);
 
-    request.onsuccess = () => {
-      resolve(request.result);
-    };
-
-    request.onerror = () => {
-      reject(request.error);
-    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
   });
 }
 
 function getAllTracksFromDB() {
   return new Promise((resolve, reject) => {
-    const transaction = musicDB.transaction(
-      STORE_NAME,
-      'readonly'
-    );
+    if (!musicDB) {
+      reject(new Error('Database is not available.'));
+      return;
+    }
 
-    const request = transaction
-      .objectStore(STORE_NAME)
-      .getAll();
+    const transaction = musicDB.transaction(STORE_NAME, 'readonly');
+    const request = transaction.objectStore(STORE_NAME).getAll();
 
-    request.onsuccess = () => {
-      resolve(request.result);
-    };
-
-    request.onerror = () => {
-      reject(request.error);
-    };
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
   });
 }
 
 function updateTrackInDB(track) {
   return new Promise((resolve, reject) => {
-    const transaction = musicDB.transaction(
-      STORE_NAME,
-      'readwrite'
-    );
+    if (!musicDB || !Number.isFinite(track.id)) {
+      reject(new Error('Track cannot be updated.'));
+      return;
+    }
 
-    const request = transaction
-      .objectStore(STORE_NAME)
-      .put(track);
+    const transaction = musicDB.transaction(STORE_NAME, 'readwrite');
+    const request = transaction.objectStore(STORE_NAME).put(track);
 
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
   });
 }
 
 function deleteTrackFromDB(id) {
   return new Promise((resolve, reject) => {
-    const transaction = musicDB.transaction(
-      STORE_NAME,
-      'readwrite'
-    );
+    if (!musicDB) {
+      reject(new Error('Database is not available.'));
+      return;
+    }
 
-    const request = transaction
-      .objectStore(STORE_NAME)
-      .delete(id);
+    const transaction = musicDB.transaction(STORE_NAME, 'readwrite');
+    const request = transaction.objectStore(STORE_NAME).delete(id);
 
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
   });
 }
+
+function createTrackRecord(track) {
+  const record = {
+    title: track.title,
+    artist: track.artist,
+    source: track.source,
+    favorite: !!track.favorite
+  };
+
+  if (track.source === 'local') {
+    record.blob = track.blob;
+  } else {
+    record.url = track.url;
+  }
+
+  return record;
+}
+
+function createLocalURL(blob) {
+  const url = URL.createObjectURL(blob);
+  activeObjectURLs.add(url);
+  return url;
+}
+
+function revokeTrackURL(track) {
+  if (
+    track &&
+    track.source === 'local' &&
+    track.url &&
+    activeObjectURLs.has(track.url)
+  ) {
+    URL.revokeObjectURL(track.url);
+    activeObjectURLs.delete(track.url);
+  }
+}
+
+async function restoreLibrary() {
+  if (!musicDB) return;
+
+  try {
+    const records = await getAllTracksFromDB();
+
+    const restoredTracks = [];
+
+    records.sort((a, b) => a.id - b.id);
+
+    for (const record of records) {
+      if (record.source === 'local') {
+        if (!record.blob) continue;
+
+        restoredTracks.push({
+          id: record.id,
+          title: record.title || 'Unknown title',
+          artist: record.artist || 'Unknown artist',
+          source: 'local',
+          favorite: !!record.favorite,
+          blob: record.blob,
+          url: createLocalURL(record.blob)
+        });
+
+      } else if (record.source === 'online' && record.url) {
+        restoredTracks.push({
+          id: record.id,
+          title: record.title || 'Online stream',
+          artist: record.artist || 'Online stream',
+          source: 'online',
+          favorite: !!record.favorite,
+          url: record.url
+        });
+      }
+    }
+
+    state.tracks = restoredTracks;
+    state.current = -1;
+
+    render();
+    updatePlayer();
+
+  } catch (error) {
+    console.error('Library restoration failed:', error);
+    toast('Could not restore your saved music.');
+  }
+}
+
+async function initializeDatabase() {
+  try {
+    await openMusicDB();
+    await restoreLibrary();
+  } catch (error) {
+    console.error('Database initialization failed:', error);
+    toast('Music storage is unavailable. Added music may not be saved.');
+  }
+}
+
+/* GENERAL HELPERS */
 
 const $ = id => document.getElementById(id);
 
 const fmt = s => {
   if (!Number.isFinite(s)) return '0:00';
+
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
+
   return `${m}:${String(sec).padStart(2, '0')}`;
 };
 
 function toast(message) {
   const el = $('toast');
+
   el.textContent = message;
   el.classList.add('show');
+
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => el.classList.remove('show'), 2600);
+
+  toast.timer = setTimeout(() => {
+    el.classList.remove('show');
+  }, 2600);
 }
 
 /* SETTINGS */
@@ -156,7 +269,12 @@ function loadSettings() {
       const parsed = JSON.parse(saved);
 
       state.settings = {
-        style: ['full', 'three-line', 'single-line', 'typewriter'].includes(parsed.style)
+        style: [
+          'full',
+          'three-line',
+          'single-line',
+          'typewriter'
+        ].includes(parsed.style)
           ? parsed.style
           : DEFAULT_SETTINGS.style,
 
@@ -210,7 +328,12 @@ function applyLyricsSettings() {
 function saveLyricsSettings() {
   const style = $('lyricsStyle').value;
 
-  if (!['full', 'three-line', 'single-line', 'typewriter'].includes(style)) {
+  if (![
+    'full',
+    'three-line',
+    'single-line',
+    'typewriter'
+  ].includes(style)) {
     toast('This display style is not available yet.');
     return;
   }
@@ -229,6 +352,7 @@ function saveLyricsSettings() {
 
     applyLyricsSettings();
     toast('Lyrics settings saved.');
+
   } catch (error) {
     toast('Could not save settings.');
   }
@@ -261,7 +385,7 @@ $('inactiveLyricColor').addEventListener('input', e => {
 $('saveLyricsSettings').onclick = saveLyricsSettings;
 $('resetLyricsSettings').onclick = resetLyricsSettings;
 
-/* GENERAL */
+/* MUSIC METADATA */
 
 function cleanMeta(value) {
   return String(value || '')
@@ -276,8 +400,12 @@ function parseName(name) {
   const parts = clean.split(/\s[-–—]\s/);
 
   return {
-    title: cleanMeta(parts.length > 1 ? parts.slice(1).join(' - ') : clean),
-    artist: cleanMeta(parts.length > 1 ? parts[0] : 'Unknown artist')
+    title: cleanMeta(
+      parts.length > 1 ? parts.slice(1).join(' - ') : clean
+    ),
+    artist: cleanMeta(
+      parts.length > 1 ? parts[0] : 'Unknown artist'
+    )
   };
 }
 
@@ -285,16 +413,45 @@ function current() {
   return state.tracks[state.current] || null;
 }
 
-function addTrack(track) {
+/* ADD TRACK */
+
+async function addTrack(track) {
+  await dbReady;
+
+  let savedId = null;
+
+  if (musicDB) {
+    try {
+      savedId = await saveTrackToDB(createTrackRecord(track));
+    } catch (error) {
+      console.error('Track could not be saved:', error);
+      toast('Track added, but could not be saved permanently.');
+    }
+  }
+
+  track.id = savedId;
+
+  if (track.source === 'local') {
+    if (!track.blob) {
+      toast('This audio file could not be loaded.');
+      return;
+    }
+
+    track.url = createLocalURL(track.blob);
+  }
+
   state.tracks.push(track);
+
   render();
 
   if (state.current < 0) {
-    playTrack(0);
+    playTrack(state.tracks.length - 1);
   }
 
   toast('Track added to your library.');
 }
+
+/* TRACK LISTS */
 
 function renderList(target, tracks) {
   const el = $(target);
@@ -307,6 +464,7 @@ function renderList(target, tracks) {
         <p>Add music to start building your collection.</p>
       </div>
     `;
+
     return;
   }
 
@@ -347,8 +505,11 @@ function render() {
   renderList('favoritesList', state.tracks.filter(t => t.favorite));
 }
 
+/* PLAYBACK */
+
 function playTrack(index) {
   const t = state.tracks[index];
+
   if (!t) return;
 
   state.current = index;
@@ -369,15 +530,24 @@ function playTrack(index) {
 function updatePlayer() {
   const t = current();
 
-  $('playerTitle').textContent = t ? t.title : 'Nothing playing';
-  $('playerArtist').textContent = t ? t.artist : 'Choose a track to begin';
+  $('playerTitle').textContent = t
+    ? t.title
+    : 'Nothing playing';
 
-  $('lyricsTrackTitle').textContent = t ? t.title : 'No track selected';
+  $('playerArtist').textContent = t
+    ? t.artist
+    : 'Choose a track to begin';
+
+  $('lyricsTrackTitle').textContent = t
+    ? t.title
+    : 'No track selected';
+
   $('lyricsTrackArtist').textContent = t
     ? t.artist
     : 'Play a song to look up its lyrics.';
 
-  $('favoriteCurrent').textContent = t && t.favorite ? '♥' : '♡';
+  $('favoriteCurrent').textContent =
+    t && t.favorite ? '♥' : '♡';
 
   $('favoriteCurrent').classList.toggle(
     'saved',
@@ -385,49 +555,126 @@ function updatePlayer() {
   );
 }
 
-function toggleFavorite(index) {
+/* FAVORITES */
+
+async function toggleFavorite(index) {
   const t = state.tracks[index];
+
   if (!t) return;
 
   t.favorite = !t.favorite;
 
   render();
   updatePlayer();
+
+  if (musicDB && Number.isFinite(t.id)) {
+    try {
+      const record = createTrackRecord(t);
+      record.id = t.id;
+
+      await updateTrackInDB(record);
+
+    } catch (error) {
+      console.error('Favorite update failed:', error);
+      toast('Favorite changed, but could not be saved.');
+    }
+  }
 }
+
+/* REMOVE TRACK */
+
+async function removeTrack(index) {
+  const track = state.tracks[index];
+
+  if (!track) return;
+
+  if (Number.isFinite(track.id) && musicDB) {
+    try {
+      await deleteTrackFromDB(track.id);
+    } catch (error) {
+      console.error('Track deletion failed:', error);
+      toast('Could not remove the saved track.');
+      return;
+    }
+  }
+
+  const wasCurrent = index === state.current;
+
+  revokeTrackURL(track);
+  state.tracks.splice(index, 1);
+
+  if (wasCurrent) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+
+    state.current = -1;
+    updatePlayer();
+
+    if (state.tracks.length) {
+      playTrack(Math.min(index, state.tracks.length - 1));
+    }
+
+  } else if (index < state.current) {
+    state.current--;
+  }
+
+  render();
+}
+
+/* FILE INPUT */
 
 $('chooseMusicBtn').onclick = () => $('fileInput').click();
 $('libraryAddBtn').onclick = () => $('fileInput').click();
 
-fileInput.addEventListener('change', e => {
-  [...e.target.files].forEach(file => {
-    if (!file.type.startsWith('audio/')) return;
+fileInput.addEventListener('change', async e => {
+  const files = [...e.target.files];
+
+  for (const file of files) {
+    if (!file.type.startsWith('audio/')) continue;
 
     const meta = parseName(file.name);
 
-    addTrack({
+    await addTrack({
       ...meta,
-      url: URL.createObjectURL(file),
+      blob: file,
       source: 'local',
       favorite: false
     });
-  });
+  }
 
   fileInput.value = '';
 });
 
+/* CLICK EVENTS */
+
 document.addEventListener('click', e => {
   const p = e.target.closest('[data-play]');
-  if (p) playTrack(Number(p.dataset.play));
+
+  if (p) {
+    playTrack(Number(p.dataset.play));
+  }
 
   const f = e.target.closest('[data-fav]');
-  if (f) toggleFavorite(Number(f.dataset.fav));
+
+  if (f) {
+    toggleFavorite(Number(f.dataset.fav));
+  }
 
   const nav = e.target.closest('[data-view]');
-  if (nav) switchView(nav.dataset.view);
+
+  if (nav) {
+    switchView(nav.dataset.view);
+  }
 
   const go = e.target.closest('[data-go]');
-  if (go) switchView(go.dataset.go);
+
+  if (go) {
+    switchView(go.dataset.go);
+  }
 });
+
+/* NAVIGATION */
 
 function switchView(view) {
   state.view = view;
@@ -443,7 +690,10 @@ function switchView(view) {
   target.hidden = false;
 
   document.querySelectorAll('[data-view]').forEach(el => {
-    el.classList.toggle('active', el.dataset.view === view);
+    el.classList.toggle(
+      'active',
+      el.dataset.view === view
+    );
   });
 
   $('pageTitle').textContent = ({
@@ -454,8 +704,12 @@ function switchView(view) {
     settings: 'Settings.'
   })[view] || 'Depusic';
 
-  if (view === 'lyrics') updatePlayer();
+  if (view === 'lyrics') {
+    updatePlayer();
+  }
 }
+
+/* PLAYER CONTROLS */
 
 $('playBtn').onclick = () => {
   if (!current()) {
@@ -466,7 +720,10 @@ $('playBtn').onclick = () => {
   if (audio.paused) {
     audio.play().then(() => {
       $('playBtn').textContent = 'Ⅱ';
+    }).catch(() => {
+      toast('Playback could not start.');
     });
+
   } else {
     audio.pause();
     $('playBtn').textContent = '▶';
@@ -475,18 +732,25 @@ $('playBtn').onclick = () => {
 
 $('prevBtn').onclick = () => {
   if (state.tracks.length) {
-    playTrack((state.current - 1 + state.tracks.length) % state.tracks.length);
+    playTrack(
+      (state.current - 1 + state.tracks.length) %
+      state.tracks.length
+    );
   }
 };
 
 $('nextBtn').onclick = () => {
   if (state.tracks.length) {
-    playTrack((state.current + 1) % state.tracks.length);
+    playTrack(
+      (state.current + 1) % state.tracks.length
+    );
   }
 };
 
 $('favoriteCurrent').onclick = () => {
-  if (state.current >= 0) toggleFavorite(state.current);
+  if (state.current >= 0) {
+    toggleFavorite(state.current);
+  }
 };
 
 $('playerLyricsBtn').onclick = () => switchView('lyrics');
@@ -506,21 +770,27 @@ audio.addEventListener('loadedmetadata', () => {
 
 audio.addEventListener('timeupdate', () => {
   if (audio.duration) {
-    $('seekBar').value = audio.currentTime / audio.duration * 1000;
+    $('seekBar').value =
+      audio.currentTime / audio.duration * 1000;
+
     $('currentTime').textContent = fmt(audio.currentTime);
+
     highlightLyric();
   }
 });
 
 audio.addEventListener('ended', () => {
   if (state.tracks.length) {
-    playTrack((state.current + 1) % state.tracks.length);
+    playTrack(
+      (state.current + 1) % state.tracks.length
+    );
   }
 });
 
 $('seekBar').addEventListener('input', e => {
   if (audio.duration) {
-    audio.currentTime = audio.duration * e.target.value / 1000;
+    audio.currentTime =
+      audio.duration * e.target.value / 1000;
   }
 });
 
@@ -528,21 +798,31 @@ $('volumeBar').addEventListener('input', e => {
   audio.volume = Number(e.target.value);
 });
 
-$('streamForm').addEventListener('submit', e => {
+/* ONLINE STREAMS */
+
+$('streamForm').addEventListener('submit', async e => {
   e.preventDefault();
 
   const url = $('streamUrl').value.trim();
+
   if (!url) return;
 
   try {
-    new URL(url);
+    const parsedURL = new URL(url);
+
+    if (!['http:', 'https:'].includes(parsedURL.protocol)) {
+      return toast('Enter a valid audio URL.');
+    }
+
   } catch {
     return toast('Enter a valid URL.');
   }
 
-  const name = parseName(url.split('/').pop().split('?')[0] || 'Online stream');
+  const name = parseName(
+    url.split('/').pop().split('?')[0] || 'Online stream'
+  );
 
-  addTrack({
+  await addTrack({
     ...name,
     artist: 'Online stream',
     url,
@@ -552,6 +832,8 @@ $('streamForm').addEventListener('submit', e => {
 
   $('streamUrl').value = '';
 });
+
+/* SEARCH */
 
 $('searchToggle').onclick = () => {
   $('searchPanel').hidden = !$('searchPanel').hidden;
@@ -567,7 +849,9 @@ $('searchInput').addEventListener('input', e => {
   renderList(
     'recentList',
     state.tracks.filter(t =>
-      (t.title + ' ' + t.artist).toLowerCase().includes(q)
+      (t.title + ' ' + t.artist)
+        .toLowerCase()
+        .includes(q)
     ).reverse()
   );
 });
@@ -586,17 +870,21 @@ function normalizeForMatch(value) {
 }
 
 async function requestLyricsSearch(params) {
-  const url = 'https://lrclib.net/api/search?' +
+  const url =
+    'https://lrclib.net/api/search?' +
     new URLSearchParams(params).toString();
 
   const response = await fetch(url, {
     headers: {
-      'X-User-Agent': 'Depusic/1.1 (https://farhadenglishlab.github.io/Depusic/)'
+      'X-User-Agent':
+        'Depusic/1.1 (https://farhadenglishlab.github.io/Depusic/)'
     }
   });
 
   if (!response.ok) {
-    throw new Error('Lyrics service unavailable (' + response.status + ')');
+    throw new Error(
+      'Lyrics service unavailable (' + response.status + ')'
+    );
   }
 
   const type = response.headers.get('content-type') || '';
@@ -609,25 +897,42 @@ async function requestLyricsSearch(params) {
 }
 
 function chooseLyricsResult(results, title, artist) {
-  if (!Array.isArray(results) || !results.length) return null;
+  if (!Array.isArray(results) || !results.length) {
+    return null;
+  }
 
   const wantedTitle = normalizeForMatch(title);
   const wantedArtist = normalizeForMatch(artist);
 
   return results.map(item => {
-    const gotTitle = normalizeForMatch(item.trackName || item.name || '');
-    const gotArtist = normalizeForMatch(item.artistName || '');
+    const gotTitle = normalizeForMatch(
+      item.trackName || item.name || ''
+    );
+
+    const gotArtist = normalizeForMatch(
+      item.artistName || ''
+    );
 
     let score = 0;
 
-    if (gotTitle === wantedTitle) score += 100;
-    else if (gotTitle.includes(wantedTitle) || wantedTitle.includes(gotTitle)) {
+    if (gotTitle === wantedTitle) {
+      score += 100;
+
+    } else if (
+      gotTitle.includes(wantedTitle) ||
+      wantedTitle.includes(gotTitle)
+    ) {
       score += 45;
     }
 
     if (wantedArtist && wantedArtist !== 'unknown artist') {
-      if (gotArtist === wantedArtist) score += 60;
-      else if (gotArtist.includes(wantedArtist) || wantedArtist.includes(gotArtist)) {
+      if (gotArtist === wantedArtist) {
+        score += 60;
+
+      } else if (
+        gotArtist.includes(wantedArtist) ||
+        wantedArtist.includes(gotArtist)
+      ) {
         score += 25;
       }
     }
@@ -636,6 +941,7 @@ function chooseLyricsResult(results, title, artist) {
     if (item.plainLyrics) score += 3;
 
     return { item, score };
+
   }).sort((a, b) => b.score - a.score)[0]?.item || null;
 }
 
@@ -645,11 +951,14 @@ function renderLyrics() {
   const content = $('lyricsContent');
 
   if (!state.lyrics.length) {
-    content.innerHTML = '<p class="lyrics-placeholder">Lyrics are not available.</p>';
+    content.innerHTML =
+      '<p class="lyrics-placeholder">Lyrics are not available.</p>';
+
     return;
   }
 
   content.scrollTop = 0;
+
   content.innerHTML = state.lyrics.map((line, i) => `
     <div class="lyric-row" data-lyric="${i}">
       <span class="lyric-line">${escapeHtml(line.text)}</span>
@@ -664,7 +973,8 @@ function renderLyrics() {
   highlightLyric();
 }
 
-// زمان شروع هر خط
+/* LYRIC TIMING */
+
 function getLyricStartTime(index) {
   const line = state.lyrics[index];
 
@@ -676,10 +986,11 @@ function getLyricStartTime(index) {
     return 0;
   }
 
-  return (audio.duration * index) / state.lyrics.length;
+  return (
+    audio.duration * index / state.lyrics.length
+  );
 }
 
-// زمان پایان هر خط
 function getLyricEndTime(index) {
   if (index + 1 < state.lyrics.length) {
     return getLyricStartTime(index + 1);
@@ -696,7 +1007,6 @@ function getLyricEndTime(index) {
   return getLyricStartTime(index) + 4;
 }
 
-// تشخیص خط فعال
 function getActiveLyricIndex() {
   if (!state.lyrics.length) return -1;
 
@@ -720,45 +1030,62 @@ function getActiveLyricIndex() {
   return active;
 }
 
-// اسکرول خودکار
-function scrollActiveLyric(row, content, style) {
-  if (!row || !content || style === 'three-line') return;
+/* AUTOMATIC LYRIC SCROLL */
 
-  const contentRect = content.getBoundingClientRect();
-  const rowRect = row.getBoundingClientRect();
+function scrollActiveLyric(row, content, style) {
+  if (!row || !content) return;
+
+  if (style === 'three-line') {
+    content.scrollTop = 0;
+    return;
+  }
 
   if (style === 'single-line' || style === 'typewriter') {
     const targetTop =
-      row.offsetTop - (content.clientHeight - row.offsetHeight) / 2;
+      row.offsetTop -
+      (content.clientHeight - row.offsetHeight) / 2;
 
     content.scrollTop = Math.max(0, targetTop);
     return;
   }
 
+  const contentRect = content.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+
   const above = rowRect.top < contentRect.top + 12;
   const below = rowRect.bottom > contentRect.bottom - 12;
 
   if (above) {
-    content.scrollTop -= contentRect.top - rowRect.top + 12;
+    content.scrollTop -=
+      contentRect.top - rowRect.top + 12;
+
   } else if (below) {
-    content.scrollTop += rowRect.bottom - contentRect.bottom + 12;
+    content.scrollTop +=
+      rowRect.bottom - contentRect.bottom + 12;
   }
 }
 
-// نمایش و برجسته‌سازی متن
+/* LYRIC HIGHLIGHTING */
+
 function highlightLyric() {
   if (!state.lyrics.length) return;
 
   const content = $('lyricsContent');
   const rows = content.querySelectorAll('[data-lyric]');
+
   const style = state.settings.style;
   const active = getActiveLyricIndex();
+
+  if (active < 0) return;
 
   let firstVisible = 0;
   let lastVisible = state.lyrics.length - 1;
 
   if (style === 'three-line') {
-    const maxStart = Math.max(0, state.lyrics.length - 3);
+    const maxStart = Math.max(
+      0,
+      state.lyrics.length - 3
+    );
 
     firstVisible = Math.min(
       Math.max(0, active - 1),
@@ -770,16 +1097,23 @@ function highlightLyric() {
       firstVisible + 2
     );
 
-  } else if (style === 'single-line' || style === 'typewriter') {
+  } else if (
+    style === 'single-line' ||
+    style === 'typewriter'
+  ) {
     firstVisible = active;
     lastVisible = active;
   }
 
   rows.forEach((row, index) => {
     const isActive = index === active;
-    const visible = index >= firstVisible && index <= lastVisible;
+
+    const visible =
+      index >= firstVisible &&
+      index <= lastVisible;
 
     row.style.display = visible ? 'block' : 'none';
+
     row.classList.toggle('active', isActive);
 
     if (style === 'three-line') {
@@ -796,7 +1130,11 @@ function highlightLyric() {
 
     if (style === 'typewriter' && isActive) {
       const start = getLyricStartTime(index);
-      const end = Math.max(start + 0.1, getLyricEndTime(index));
+
+      const end = Math.max(
+        start + 0.1,
+        getLyricEndTime(index)
+      );
 
       const progress = Math.max(
         0,
@@ -811,10 +1149,14 @@ function highlightLyric() {
       );
 
       lineElement.textContent =
-        state.lyrics[index].text.slice(0, visibleCharacters);
+        state.lyrics[index].text.slice(
+          0,
+          visibleCharacters
+        );
 
     } else {
-      lineElement.textContent = state.lyrics[index].text;
+      lineElement.textContent =
+        state.lyrics[index].text;
     }
   });
 
@@ -827,7 +1169,7 @@ function highlightLyric() {
   }
 }
 
-/* TRANSLATION */
+/* PERSIAN TRANSLATION */
 
 async function translateLyrics() {
   if (!state.lyrics.length) {
@@ -839,16 +1181,29 @@ async function translateLyrics() {
 
   if (state.translationOn) {
     state.translationOn = false;
-    $('translateLyricsBtn').setAttribute('aria-pressed', 'false');
+
+    $('translateLyricsBtn').setAttribute(
+      'aria-pressed',
+      'false'
+    );
+
     $('translateLyricsBtn').textContent = 'ترجمه فارسی';
+
     renderLyrics();
     return;
   }
 
   if (state.translations.length === state.lyrics.length) {
     state.translationOn = true;
-    $('translateLyricsBtn').setAttribute('aria-pressed', 'true');
-    $('translateLyricsBtn').textContent = 'پنهان کردن ترجمه';
+
+    $('translateLyricsBtn').setAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    $('translateLyricsBtn').textContent =
+      'پنهان کردن ترجمه';
+
     renderLyrics();
     return;
   }
@@ -856,9 +1211,11 @@ async function translateLyrics() {
   const requestId = ++translationRequestId;
   const lyricsAtStart = state.lyrics;
   const trackAtStart = current();
+
   const lines = lyricsAtStart.map(x => x.text);
 
   state.translationBusy = true;
+
   $('translateLyricsBtn').disabled = true;
   $('translateLyricsBtn').textContent = 'در حال ترجمه…';
 
@@ -879,7 +1236,9 @@ async function translateLyrics() {
         requestId !== translationRequestId ||
         current() !== trackAtStart ||
         state.lyrics !== lyricsAtStart
-      ) return;
+      ) {
+        return;
+      }
 
       if (!response.ok) {
         throw new Error('Translation unavailable');
@@ -891,7 +1250,9 @@ async function translateLyrics() {
         requestId !== translationRequestId ||
         current() !== trackAtStart ||
         state.lyrics !== lyricsAtStart
-      ) return;
+      ) {
+        return;
+      }
 
       const joined = (data[0] || [])
         .map(part => part[0] || '')
@@ -908,13 +1269,20 @@ async function translateLyrics() {
       requestId !== translationRequestId ||
       current() !== trackAtStart ||
       state.lyrics !== lyricsAtStart
-    ) return;
+    ) {
+      return;
+    }
 
     state.translations = translated;
     state.translationOn = true;
 
-    $('translateLyricsBtn').setAttribute('aria-pressed', 'true');
-    $('translateLyricsBtn').textContent = 'پنهان کردن ترجمه';
+    $('translateLyricsBtn').setAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    $('translateLyricsBtn').textContent =
+      'پنهان کردن ترجمه';
 
     renderLyrics();
 
@@ -925,8 +1293,11 @@ async function translateLyrics() {
       state.lyrics === lyricsAtStart
     ) {
       toast('ترجمه فعلاً در دسترس نیست.');
-      $('translateLyricsBtn').textContent = 'تلاش دوباره برای ترجمه';
+
+      $('translateLyricsBtn').textContent =
+        'تلاش دوباره برای ترجمه';
     }
+
   } finally {
     if (requestId === translationRequestId) {
       state.translationBusy = false;
@@ -941,15 +1312,19 @@ async function findLyrics(showMessage = true) {
   const t = current();
 
   if (!t) {
-    if (showMessage) toast('Play a track first.');
+    if (showMessage) {
+      toast('Play a track first.');
+    }
+
     return;
   }
 
   const requestId = ++lyricsRequestId;
 
-  // Cancel any translation belonging to the previous lyrics.
   ++translationRequestId;
+
   state.translationBusy = false;
+
   $('translateLyricsBtn').disabled = false;
 
   const content = $('lyricsContent');
@@ -962,14 +1337,21 @@ async function findLyrics(showMessage = true) {
   state.translationOn = false;
 
   $('translateLyricsBtn').hidden = true;
-  $('translateLyricsBtn').textContent = 'ترجمه فارسی';
-  $('translateLyricsBtn').setAttribute('aria-pressed', 'false');
+
+  $('translateLyricsBtn').textContent =
+    'ترجمه فارسی';
+
+  $('translateLyricsBtn').setAttribute(
+    'aria-pressed',
+    'false'
+  );
 
   const title = cleanMeta(t.title);
   const artist = cleanMeta(t.artist);
 
   const requestIsCurrent = () =>
-    requestId === lyricsRequestId && current() === t;
+    requestId === lyricsRequestId &&
+    current() === t;
 
   try {
     let results = [];
@@ -983,33 +1365,52 @@ async function findLyrics(showMessage = true) {
 
     if (!requestIsCurrent()) return;
 
-    let match = chooseLyricsResult(results, title, artist);
+    let match = chooseLyricsResult(
+      results,
+      title,
+      artist
+    );
 
     if (!match) {
       results = await requestLyricsSearch({
-        q: [title, artist === 'Unknown artist' ? '' : artist]
-          .filter(Boolean)
-          .join(' ')
+        q: [
+          title,
+          artist === 'Unknown artist' ? '' : artist
+        ].filter(Boolean).join(' ')
       });
 
       if (!requestIsCurrent()) return;
 
-      match = chooseLyricsResult(results, title, artist);
+      match = chooseLyricsResult(
+        results,
+        title,
+        artist
+      );
     }
 
     if (!match) {
-      results = await requestLyricsSearch({ q: title });
+      results = await requestLyricsSearch({
+        q: title
+      });
 
       if (!requestIsCurrent()) return;
 
-      match = chooseLyricsResult(results, title, artist);
+      match = chooseLyricsResult(
+        results,
+        title,
+        artist
+      );
     }
 
     if (!requestIsCurrent()) return;
 
-    if (!match || (!match.syncedLyrics && !match.plainLyrics)) {
+    if (
+      !match ||
+      (!match.syncedLyrics && !match.plainLyrics)
+    ) {
       content.innerHTML =
         '<p class="lyrics-placeholder">No lyrics found for this track.</p>';
+
       return;
     }
 
@@ -1017,14 +1418,19 @@ async function findLyrics(showMessage = true) {
       state.lyrics = match.syncedLyrics
         .split(/\r?\n/)
         .flatMap(line => {
-          const found = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+          const found = [
+            ...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)
+          ];
 
           const text = line
             .replace(/\[\d+:\d+(?:\.\d+)?\]/g, '')
             .trim();
 
           return found.map(m => ({
-            time: Number(m[1]) * 60 + Number(m[2]),
+            time:
+              Number(m[1]) * 60 +
+              Number(m[2]),
+
             text: text || '♪'
           }));
         })
@@ -1045,12 +1451,15 @@ async function findLyrics(showMessage = true) {
     if (state.lyrics.length) {
       $('translateLyricsBtn').hidden = false;
       renderLyrics();
+
     } else {
       content.innerHTML =
         '<p class="lyrics-placeholder">Lyrics are not available.</p>';
     }
 
-    if (showMessage) toast('Lyrics loaded.');
+    if (showMessage) {
+      toast('Lyrics loaded.');
+    }
 
   } catch (err) {
     if (!requestIsCurrent()) return;
@@ -1058,7 +1467,9 @@ async function findLyrics(showMessage = true) {
     content.innerHTML =
       '<p class="lyrics-placeholder">Could not reach the lyrics service. Check your connection and try again.</p>';
 
-    if (showMessage) toast('Lyrics lookup failed.');
+    if (showMessage) {
+      toast('Lyrics lookup failed.');
+    }
   }
 }
 
@@ -1069,7 +1480,9 @@ $('translateLyricsBtn').onclick = translateLyrics;
 
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
+
   state.deferredInstall = e;
+
   $('installBtn').hidden = false;
 });
 
@@ -1077,6 +1490,7 @@ $('installBtn').onclick = async () => {
   if (!state.deferredInstall) return;
 
   state.deferredInstall.prompt();
+
   await state.deferredInstall.userChoice;
 
   state.deferredInstall = null;
@@ -1085,13 +1499,32 @@ $('installBtn').onclick = async () => {
 
 /* SERVICE WORKER */
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if (
+  'serviceWorker' in navigator &&
+  location.protocol !== 'file:'
+) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./service-worker.js')
+      .catch(() => {});
   });
 }
+
+/* CLEANUP */
+
+window.addEventListener('beforeunload', () => {
+  activeObjectURLs.forEach(url => {
+    URL.revokeObjectURL(url);
+  });
+
+  activeObjectURLs.clear();
+});
 
 /* START */
 
 loadSettings();
+
+dbReady = initializeDatabase();
+
 render();
+updatePlayer();
