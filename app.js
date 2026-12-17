@@ -180,7 +180,6 @@ async function restoreLibrary() {
 
   try {
     const records = await getAllTracksFromDB();
-
     const restoredTracks = [];
 
     records.sort((a, b) => a.id - b.id);
@@ -389,8 +388,8 @@ $('resetLyricsSettings').onclick = resetLyricsSettings;
 
 function cleanMeta(value) {
   return String(value || '')
-    .replace(/\s*\((?:\d{2,4}\s?(?:kbps|kbit\/s)?|\d{3})\)\s*$/i, '')
-    .replace(/\s*\[(?:\d{2,4}\s?(?:kbps|kbit\/s)?|\d{3})\]\s*$/i, '')
+    .replace(/\s*\((?:\d{2,4}\s?(?:kbps|kbit\/s)?|\d{3})\s*\)\s*$/i, '')
+    .replace(/\s*\[(?:\d{2,4}\s?(?:kbps|kbit\/s)?|\d{3})\s*\]\s*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -418,6 +417,15 @@ function current() {
 async function addTrack(track) {
   await dbReady;
 
+  if (track.source === 'local' && !track.blob) {
+    toast('This audio file could not be loaded.');
+    return;
+  }
+
+  if (track.source === 'local') {
+    track.url = createLocalURL(track.blob);
+  }
+
   let savedId = null;
 
   if (musicDB) {
@@ -431,15 +439,6 @@ async function addTrack(track) {
 
   track.id = savedId;
 
-  if (track.source === 'local') {
-    if (!track.blob) {
-      toast('This audio file could not be loaded.');
-      return;
-    }
-
-    track.url = createLocalURL(track.blob);
-  }
-
   state.tracks.push(track);
 
   render();
@@ -451,17 +450,53 @@ async function addTrack(track) {
   toast('Track added to your library.');
 }
 
+/* SEARCH NORMALIZATION */
+
+function normalizeLibrarySearch(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase()
+    .replace(/ı/g, 'i')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getLibrarySearchResults() {
+  const query = normalizeLibrarySearch(
+    $('searchInput')?.value || ''
+  );
+
+  if (!query) return state.tracks;
+
+  return state.tracks.filter(track => {
+    const title = normalizeLibrarySearch(track.title);
+    const artist = normalizeLibrarySearch(track.artist);
+
+    return title.includes(query) || artist.includes(query);
+  });
+}
+
 /* TRACK LISTS */
 
 function renderList(target, tracks) {
   const el = $(target);
 
   if (!tracks.length) {
+    el.classList.add('empty-list');
+
+    const isLibrary = target === 'libraryList';
+    const hasSearch = isLibrary &&
+      normalizeLibrarySearch($('searchInput')?.value || '');
+
     el.innerHTML = `
       <div class="empty-state">
-        <span class="empty-icon">♫</span>
-        <strong>Nothing here yet</strong>
-        <p>Add music to start building your collection.</p>
+        <span class="empty-icon">${hasSearch ? '⌕' : '♫'}</span>
+        <strong>${hasSearch ? 'No matching tracks' : 'Nothing here yet'}</strong>
+        <p>${hasSearch
+          ? 'Try another song title or artist name.'
+          : 'Add music to start building your collection.'
+        }</p>
       </div>
     `;
 
@@ -472,18 +507,37 @@ function renderList(target, tracks) {
 
   el.innerHTML = tracks.map(t => {
     const i = state.tracks.indexOf(t);
+    const isLibrary = target === 'libraryList';
 
     return `
       <div class="track-row">
         <div class="track-cover">♫</div>
-        <div>
+
+        <div class="track-info">
           <strong>${escapeHtml(t.title)}</strong>
           <small>${escapeHtml(t.artist)}</small>
         </div>
-        <button class="row-play" data-play="${i}" aria-label="Play">▶</button>
-        <button class="row-heart ${t.favorite ? 'saved' : ''}" data-fav="${i}" aria-label="Favorite">
-          ${t.favorite ? '♥' : '♡'}
-        </button>
+
+        <button
+          class="row-play"
+          data-play="${i}"
+          aria-label="Play"
+        >▶</button>
+
+        <button
+          class="row-heart ${t.favorite ? 'saved' : ''}"
+          data-fav="${i}"
+          aria-label="Favorite"
+        >${t.favorite ? '♥' : '♡'}</button>
+
+        ${isLibrary ? `
+          <button
+            class="row-delete"
+            data-delete="${i}"
+            aria-label="Delete track"
+            title="Delete track"
+          >×</button>
+        ` : ''}
       </div>
     `;
   }).join('');
@@ -501,8 +555,16 @@ function escapeHtml(s) {
 
 function render() {
   renderList('recentList', state.tracks.slice(-5).reverse());
-  renderList('libraryList', state.tracks);
-  renderList('favoritesList', state.tracks.filter(t => t.favorite));
+
+  renderList(
+    'libraryList',
+    getLibrarySearchResults()
+  );
+
+  renderList(
+    'favoritesList',
+    state.tracks.filter(t => t.favorite)
+  );
 }
 
 /* PLAYBACK */
@@ -588,6 +650,12 @@ async function removeTrack(index) {
 
   if (!track) return;
 
+  const confirmed = window.confirm(
+    `Remove "${track.title}" from your library?`
+  );
+
+  if (!confirmed) return;
+
   if (Number.isFinite(track.id) && musicDB) {
     try {
       await deleteTrackFromDB(track.id);
@@ -609,6 +677,16 @@ async function removeTrack(index) {
     audio.load();
 
     state.current = -1;
+
+    state.lyrics = [];
+    state.translations = [];
+    state.translationOn = false;
+
+    $('lyricsContent').innerHTML =
+      '<p class="lyrics-placeholder">Your lyrics will appear here.</p>';
+
+    $('translateLyricsBtn').hidden = true;
+
     updatePlayer();
 
     if (state.tracks.length) {
@@ -620,6 +698,9 @@ async function removeTrack(index) {
   }
 
   render();
+  updatePlayer();
+
+  toast('Track removed from your library.');
 }
 
 /* FILE INPUT */
@@ -659,6 +740,12 @@ document.addEventListener('click', e => {
 
   if (f) {
     toggleFavorite(Number(f.dataset.fav));
+  }
+
+  const d = e.target.closest('[data-delete]');
+
+  if (d) {
+    removeTrack(Number(d.dataset.delete));
   }
 
   const nav = e.target.closest('[data-view]');
@@ -844,16 +931,13 @@ $('searchToggle').onclick = () => {
 };
 
 $('searchInput').addEventListener('input', e => {
-  const q = e.target.value.toLowerCase();
+  const query = normalizeLibrarySearch(e.target.value);
 
-  renderList(
-    'recentList',
-    state.tracks.filter(t =>
-      (t.title + ' ' + t.artist)
-        .toLowerCase()
-        .includes(q)
-    ).reverse()
-  );
+  if (query) {
+    switchView('library');
+  }
+
+  render();
 });
 
 /* LYRICS SEARCH */
