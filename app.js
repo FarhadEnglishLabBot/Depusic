@@ -5,7 +5,8 @@ const fileInput = document.getElementById('fileInput');
 const DEFAULT_SETTINGS = {
   style: 'full',
   activeColor: '#e1c58b',
-  inactiveColor: '#f5f3ed'
+  inactiveColor: '#f5f3ed',
+  karaokeEnabled: false
 };
 
 const state = {
