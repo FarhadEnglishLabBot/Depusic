@@ -1052,16 +1052,43 @@ function renderLyrics() {
 
   content.scrollTop = 0;
 
-  content.innerHTML = state.lyrics.map((line, i) => `
-    <div class="lyric-row" data-lyric="${i}">
-      <span class="lyric-line">${escapeHtml(line.text)}</span>
-      ${
-        state.translationOn && state.translations[i]
-          ? `<span class="lyric-translation">${escapeHtml(state.translations[i])}</span>`
-          : ''
+  content.innerHTML = state.lyrics.map((line, i) => {
+    const words = line.text.match(/\S+|\s+/g) || [];
+
+    let charPosition = 0;
+    let wordIndex = 0;
+
+    const wordHTML = words.map(token => {
+      const start = charPosition;
+      charPosition += token.length;
+
+      if (/^\s+$/.test(token)) {
+        return escapeHtml(token);
       }
-    </div>
-  `).join('');
+
+      const index = wordIndex++;
+
+      return `
+        <span
+          class="lyric-word"
+          data-word-index="${index}"
+          data-char-start="${start}"
+          data-char-end="${charPosition}"
+        >${escapeHtml(token)}</span>
+      `;
+    }).join('');
+
+    return `
+      <div class="lyric-row" data-lyric="${i}">
+        <span class="lyric-line">${wordHTML}</span>
+        ${
+          state.translationOn && state.translations[i]
+            ? `<span class="lyric-translation">${escapeHtml(state.translations[i])}</span>`
+            : ''
+        }
+      </div>
+    `;
+  }).join('');
 
   highlightLyric();
 }
