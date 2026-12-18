@@ -307,6 +307,11 @@ function updateSettingsControls() {
 
   $('inactiveColorValue').textContent =
     state.settings.inactiveColor.toUpperCase();
+  const karaokeToggle = document.getElementById('karaokeEnabled');
+
+if (karaokeToggle) {
+  karaokeToggle.checked = !!state.settings.karaokeEnabled;
+}
 }
 
 function applyLyricsSettings() {
