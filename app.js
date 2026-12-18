@@ -1029,6 +1029,7 @@ function chooseLyricsResult(results, title, artist) {
   }).sort((a, b) => b.score - a.score)[0]?.item || null;
 }
 
+
 /* LYRICS DISPLAY */
 
 function renderLyrics() {
@@ -1037,7 +1038,6 @@ function renderLyrics() {
   if (!state.lyrics.length) {
     content.innerHTML =
       '<p class="lyrics-placeholder">Lyrics are not available.</p>';
-
     return;
   }
 
@@ -1066,22 +1066,28 @@ function getLyricStartTime(index) {
     return line.time;
   }
 
-  if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
+  const duration = audio.duration;
+
+  if (
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    !state.lyrics.length
+  ) {
     return 0;
   }
 
-  return (
-    audio.duration * index / state.lyrics.length
-  );
+  return duration * index / state.lyrics.length;
 }
 
 function getLyricEndTime(index) {
   if (index + 1 < state.lyrics.length) {
-    return getLyricStartTime(index + 1);
+    const nextStart = getLyricStartTime(index + 1);
+    const currentStart = getLyricStartTime(index);
+
+    return Math.max(nextStart, currentStart + 0.1);
   }
 
   if (
-    !Number.isFinite(state.lyrics[index]?.time) &&
     Number.isFinite(audio.duration) &&
     audio.duration > 0
   ) {
@@ -1094,17 +1100,20 @@ function getLyricEndTime(index) {
 function getActiveLyricIndex() {
   if (!state.lyrics.length) return -1;
 
+  const duration = audio.duration;
+
   if (
     !Number.isFinite(state.lyrics[0]?.time) &&
-    (!Number.isFinite(audio.duration) || audio.duration <= 0)
+    (!Number.isFinite(duration) || duration <= 0)
   ) {
     return 0;
   }
 
   let active = 0;
+  const currentTime = audio.currentTime || 0;
 
   for (let i = 0; i < state.lyrics.length; i++) {
-    if (getLyricStartTime(i) <= audio.currentTime) {
+    if (getLyricStartTime(i) <= currentTime) {
       active = i;
     } else {
       break;
@@ -1120,32 +1129,28 @@ function scrollActiveLyric(row, content, style) {
   if (!row || !content) return;
 
   if (style === 'three-line') {
+    // The three visible lines stay together at the top.
     content.scrollTop = 0;
     return;
   }
 
   if (style === 'single-line' || style === 'typewriter') {
-    const targetTop =
-      row.offsetTop -
-      (content.clientHeight - row.offsetHeight) / 2;
-
-    content.scrollTop = Math.max(0, targetTop);
+    // Only the active line is visible in these modes.
+    content.scrollTop = 0;
     return;
   }
 
+  // Full-text mode: keep the active line inside the visible area.
   const contentRect = content.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
 
-  const above = rowRect.top < contentRect.top + 12;
-  const below = rowRect.bottom > contentRect.bottom - 12;
+  const topLimit = contentRect.top + 35;
+  const bottomLimit = contentRect.bottom - 35;
 
-  if (above) {
-    content.scrollTop -=
-      contentRect.top - rowRect.top + 12;
-
-  } else if (below) {
-    content.scrollTop +=
-      rowRect.bottom - contentRect.bottom + 12;
+  if (rowRect.top < topLimit) {
+    content.scrollTop -= topLimit - rowRect.top;
+  } else if (rowRect.bottom > bottomLimit) {
+    content.scrollTop += rowRect.bottom - bottomLimit;
   }
 }
 
@@ -1155,7 +1160,10 @@ function highlightLyric() {
   if (!state.lyrics.length) return;
 
   const content = $('lyricsContent');
+  if (!content) return;
+
   const rows = content.querySelectorAll('[data-lyric]');
+  if (!rows.length) return;
 
   const style = state.settings.style;
   const active = getActiveLyricIndex();
@@ -1166,20 +1174,20 @@ function highlightLyric() {
   let lastVisible = state.lyrics.length - 1;
 
   if (style === 'three-line') {
-    const maxStart = Math.max(
-      0,
-      state.lyrics.length - 3
-    );
-
-    firstVisible = Math.min(
-      Math.max(0, active - 1),
-      maxStart
-    );
-
+    firstVisible = Math.max(0, active - 1);
     lastVisible = Math.min(
       state.lyrics.length - 1,
-      firstVisible + 2
+      active + 1
     );
+
+    // Keep three lines visible even at the beginning/end.
+    if (active === 0) {
+      lastVisible = Math.min(2, state.lyrics.length - 1);
+    }
+
+    if (active === state.lyrics.length - 1) {
+      firstVisible = Math.max(0, state.lyrics.length - 3);
+    }
 
   } else if (
     style === 'single-line' ||
@@ -1191,13 +1199,11 @@ function highlightLyric() {
 
   rows.forEach((row, index) => {
     const isActive = index === active;
-
     const visible =
       index >= firstVisible &&
       index <= lastVisible;
 
     row.style.display = visible ? 'block' : 'none';
-
     row.classList.toggle('active', isActive);
 
     if (style === 'three-line') {
@@ -1209,34 +1215,28 @@ function highlightLyric() {
     }
 
     const lineElement = row.querySelector('.lyric-line');
-
     if (!lineElement) return;
 
     if (style === 'typewriter' && isActive) {
       const start = getLyricStartTime(index);
-
-      const end = Math.max(
-        start + 0.1,
-        getLyricEndTime(index)
-      );
+      const end = getLyricEndTime(index);
 
       const progress = Math.max(
         0,
         Math.min(
           1,
-          (audio.currentTime - start) / (end - start)
+          (audio.currentTime - start) /
+          Math.max(0.1, end - start)
         )
       );
 
-      const visibleCharacters = Math.ceil(
-        state.lyrics[index].text.length * progress
+      const text = state.lyrics[index].text;
+      const visibleCharacters = Math.floor(
+        text.length * progress
       );
 
       lineElement.textContent =
-        state.lyrics[index].text.slice(
-          0,
-          visibleCharacters
-        );
+        text.slice(0, visibleCharacters);
 
     } else {
       lineElement.textContent =
@@ -1252,6 +1252,7 @@ function highlightLyric() {
     scrollActiveLyric(activeRow, content, style);
   }
 }
+
 
 /* PERSIAN TRANSLATION */
 
