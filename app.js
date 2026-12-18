@@ -346,7 +346,8 @@ function saveLyricsSettings() {
   state.settings = {
     style,
     activeColor: $('activeLyricColor').value,
-    inactiveColor: $('inactiveLyricColor').value
+    inactiveColor: $('inactiveLyricColor').value,
+    karaokeEnabled: $('karaokeEnabled').checked
   };
 
   try {
