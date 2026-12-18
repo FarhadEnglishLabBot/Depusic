@@ -242,3 +242,24 @@ body{padding-bottom:150px}
 .lyrics-content .lyric-row[style*="display: none"] {
   display: none !important;
 }
+
+/* KARAOKE WORD HIGHLIGHT */
+
+.lyric-word {
+  display: inline;
+  color: inherit;
+  transition:
+    color 0.12s ease,
+    text-shadow 0.12s ease;
+}
+
+.lyrics-content .lyric-row.active .lyric-word {
+  color: var(--inactive-lyric-color, #f5f3ed);
+  font-weight: 500;
+}
+
+.lyrics-content .lyric-row.active .lyric-word.karaoke-active {
+  color: var(--active-lyric-color, #e1c58b);
+  font-weight: 800;
+  text-shadow: 0 0 10px rgba(225, 197, 139, 0.22);
+}
