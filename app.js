@@ -1192,54 +1192,76 @@ function scrollActiveLyric(row, content, style) {
 
 /* LYRIC HIGHLIGHTING */
 
-function highlightLyric() {
-  const content = $('lyricsContent');
-  const rows = content.querySelectorAll('.lyric-row');
 
-  if (!rows.length || !state.lyrics.length) return;
+function highlightLyric() {
+  if (!state.lyrics.length) return;
+
+  const content = $('lyricsContent');
+  if (!content) return;
+
+  const rows = content.querySelectorAll('.lyric-row');
+  if (!rows.length) return;
 
   const style = state.settings.style;
   const karaokeEnabled = state.settings.karaokeEnabled;
   const currentTime = audio.currentTime;
+  const active = getActiveLyricIndex();
 
-  const activeIndex = getActiveLyricIndex();
+  if (active < 0) return;
 
-  if (activeIndex < 0) return;
+  let firstVisible = 0;
+  let lastVisible = state.lyrics.length - 1;
+
+  if (style === 'three-line') {
+    firstVisible = Math.max(0, active - 1);
+    lastVisible = Math.min(
+      state.lyrics.length - 1,
+      active + 1
+    );
+
+    if (active === 0) {
+      lastVisible = Math.min(2, state.lyrics.length - 1);
+    }
+
+    if (active === state.lyrics.length - 1) {
+      firstVisible = Math.max(0, state.lyrics.length - 3);
+    }
+
+  } else if (
+    style === 'single-line' ||
+    style === 'typewriter'
+  ) {
+    firstVisible = active;
+    lastVisible = active;
+  }
 
   let activeRow = null;
 
   rows.forEach((row, index) => {
-    const lineElement = row.querySelector('.lyric-line');
-    const words = lineElement
-      ? lineElement.querySelectorAll('.lyric-word')
-      : [];
+    const isActive = index === active;
 
-    const originalText = state.lyrics[index].text;
+    const visible =
+      index >= firstVisible &&
+      index <= lastVisible;
 
-    const isActive = index === activeIndex;
-
-    let visible = true;
-
-    if (style === 'three-line') {
-      visible = Math.abs(index - activeIndex) <= 1;
-    } else if (
-      style === 'single-line' ||
-      style === 'typewriter'
-    ) {
-      visible = isActive;
-    }
-
-    row.style.display = visible ? '' : 'none';
-    row.style.padding =
-      style === 'three-line' ? '2px 8px' : '';
-
+    row.style.display = visible ? 'block' : 'none';
     row.classList.toggle('active', isActive);
 
-    if (isActive) {
-      activeRow = row;
+    if (style === 'three-line') {
+      row.style.padding = '2px 8px';
+      row.style.margin = '0';
+    } else {
+      row.style.padding = '';
+      row.style.margin = '';
     }
 
+    if (isActive) activeRow = row;
+
+    const lineElement = row.querySelector('.lyric-line');
     if (!lineElement) return;
+
+    const words = lineElement.querySelectorAll('.lyric-word');
+    const originalText = state.lyrics[index].text;
 
     const lineStart = getLyricStartTime(index);
     const lineEnd = getLyricEndTime(index);
@@ -1264,6 +1286,7 @@ function highlightLyric() {
           Math.max(start, Math.min(end, visibleCharacters))
         );
       });
+
     } else {
       words.forEach(word => {
         const start = Number(word.dataset.charStart);
@@ -1282,7 +1305,12 @@ function highlightLyric() {
     }
 
     const totalWeight = Array.from(words).reduce(
-      (sum, word) => sum + word.textContent.length,
+      (sum, word) => {
+        const start = Number(word.dataset.charStart);
+        const end = Number(word.dataset.charEnd);
+
+        return sum + originalText.slice(start, end).length;
+      },
       0
     );
 
@@ -1291,11 +1319,10 @@ function highlightLyric() {
     let accumulatedWeight = 0;
 
     words.forEach((word, wordIndex) => {
-      const wordText = originalText.slice(
-        Number(word.dataset.charStart),
-        Number(word.dataset.charEnd)
-      );
+      const start = Number(word.dataset.charStart);
+      const end = Number(word.dataset.charEnd);
 
+      const wordText = originalText.slice(start, end);
       const weight = wordText.length;
 
       const wordStart =
@@ -1312,8 +1339,10 @@ function highlightLyric() {
 
       if (
         currentTime >= wordStart &&
-        (currentTime < wordEnd ||
-          (isLastWord && currentTime <= wordEnd))
+        (
+          currentTime < wordEnd ||
+          (isLastWord && currentTime <= wordEnd)
+        )
       ) {
         word.classList.add('karaoke-active');
       }
