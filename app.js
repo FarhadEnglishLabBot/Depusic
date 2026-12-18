@@ -1193,96 +1193,132 @@ function scrollActiveLyric(row, content, style) {
 /* LYRIC HIGHLIGHTING */
 
 function highlightLyric() {
-  if (!state.lyrics.length) return;
-
   const content = $('lyricsContent');
-  if (!content) return;
+  const rows = content.querySelectorAll('.lyric-row');
 
-  const rows = content.querySelectorAll('[data-lyric]');
-  if (!rows.length) return;
+  if (!rows.length || !state.lyrics.length) return;
 
   const style = state.settings.style;
-  const active = getActiveLyricIndex();
+  const karaokeEnabled = state.settings.karaokeEnabled;
+  const currentTime = audio.currentTime;
 
-  if (active < 0) return;
+  const activeIndex = getActiveLyricIndex();
 
-  let firstVisible = 0;
-  let lastVisible = state.lyrics.length - 1;
+  if (activeIndex < 0) return;
 
-  if (style === 'three-line') {
-    firstVisible = Math.max(0, active - 1);
-    lastVisible = Math.min(
-      state.lyrics.length - 1,
-      active + 1
-    );
-
-    // Keep three lines visible even at the beginning/end.
-    if (active === 0) {
-      lastVisible = Math.min(2, state.lyrics.length - 1);
-    }
-
-    if (active === state.lyrics.length - 1) {
-      firstVisible = Math.max(0, state.lyrics.length - 3);
-    }
-
-  } else if (
-    style === 'single-line' ||
-    style === 'typewriter'
-  ) {
-    firstVisible = active;
-    lastVisible = active;
-  }
+  let activeRow = null;
 
   rows.forEach((row, index) => {
-    const isActive = index === active;
-    const visible =
-      index >= firstVisible &&
-      index <= lastVisible;
+    const lineElement = row.querySelector('.lyric-line');
+    const words = lineElement
+      ? lineElement.querySelectorAll('.lyric-word')
+      : [];
 
-    row.style.display = visible ? 'block' : 'none';
-    row.classList.toggle('active', isActive);
+    const originalText = state.lyrics[index].text;
+
+    const isActive = index === activeIndex;
+
+    let visible = true;
 
     if (style === 'three-line') {
-      row.style.padding = '2px 8px';
-      row.style.margin = '0';
-    } else {
-      row.style.padding = '';
-      row.style.margin = '';
+      visible = Math.abs(index - activeIndex) <= 1;
+    } else if (
+      style === 'single-line' ||
+      style === 'typewriter'
+    ) {
+      visible = isActive;
     }
 
-    const lineElement = row.querySelector('.lyric-line');
+    row.style.display = visible ? '' : 'none';
+    row.style.padding =
+      style === 'three-line' ? '2px 8px' : '';
+
+    row.classList.toggle('active', isActive);
+
+    if (isActive) {
+      activeRow = row;
+    }
+
     if (!lineElement) return;
 
+    const lineStart = getLyricStartTime(index);
+    const lineEnd = getLyricEndTime(index);
+    const duration = Math.max(0.01, lineEnd - lineStart);
+
+    const progress = Math.max(
+      0,
+      Math.min(1, (currentTime - lineStart) / duration)
+    );
+
     if (style === 'typewriter' && isActive) {
-      const start = getLyricStartTime(index);
-      const end = getLyricEndTime(index);
-
-      const progress = Math.max(
-        0,
-        Math.min(
-          1,
-          (audio.currentTime - start) /
-          Math.max(0.1, end - start)
-        )
-      );
-
-      const text = state.lyrics[index].text;
       const visibleCharacters = Math.floor(
-        text.length * progress
+        originalText.length * progress
       );
 
-      lineElement.textContent =
-        text.slice(0, visibleCharacters);
+      words.forEach(word => {
+        const start = Number(word.dataset.charStart);
+        const end = Number(word.dataset.charEnd);
 
+        word.textContent = originalText.slice(
+          start,
+          Math.max(start, Math.min(end, visibleCharacters))
+        );
+      });
     } else {
-      lineElement.textContent =
-        state.lyrics[index].text;
-    }
-  });
+      words.forEach(word => {
+        const start = Number(word.dataset.charStart);
+        const end = Number(word.dataset.charEnd);
 
-  const activeRow = content.querySelector(
-    `[data-lyric="${active}"]`
-  );
+        word.textContent = originalText.slice(start, end);
+      });
+    }
+
+    words.forEach(word => {
+      word.classList.remove('karaoke-active');
+    });
+
+    if (!karaokeEnabled || !isActive || !words.length) {
+      return;
+    }
+
+    const totalWeight = Array.from(words).reduce(
+      (sum, word) => sum + word.textContent.length,
+      0
+    );
+
+    if (!totalWeight) return;
+
+    let accumulatedWeight = 0;
+
+    words.forEach((word, wordIndex) => {
+      const wordText = originalText.slice(
+        Number(word.dataset.charStart),
+        Number(word.dataset.charEnd)
+      );
+
+      const weight = wordText.length;
+
+      const wordStart =
+        lineStart +
+        duration * (accumulatedWeight / totalWeight);
+
+      accumulatedWeight += weight;
+
+      const wordEnd =
+        lineStart +
+        duration * (accumulatedWeight / totalWeight);
+
+      const isLastWord = wordIndex === words.length - 1;
+
+      if (
+        currentTime >= wordStart &&
+        (currentTime < wordEnd ||
+          (isLastWord && currentTime <= wordEnd))
+      ) {
+        word.classList.add('karaoke-active');
+      }
+    });
+  });
 
   if (activeRow) {
     scrollActiveLyric(activeRow, content, style);
