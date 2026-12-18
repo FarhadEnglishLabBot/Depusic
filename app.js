@@ -284,7 +284,9 @@ function loadSettings() {
 
         inactiveColor: /^#[0-9a-f]{6}$/i.test(parsed.inactiveColor)
           ? parsed.inactiveColor
-          : DEFAULT_SETTINGS.inactiveColor
+          : DEFAULT_SETTINGS.inactiveColor,
+
+        karaokeEnabled: parsed.karaokeEnabled === true
       };
     }
   } catch (error) {
