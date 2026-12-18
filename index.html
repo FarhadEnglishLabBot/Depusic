@@ -138,11 +138,25 @@
               <option value="three-line">Three Lines — سه خطی</option>
               <option value="single-line">Single Line — تک خطی</option>
               <option value="typewriter">Typewriter — تایپ شونده</option>
-              <option value="karaoke" disabled>Karaoke — کلمه به کلمه (به زودی)</option>
+              
             </select>
             <p class="setting-help">You can change the display style whenever you want.</p>
           </div>
-
+          
+<div class="setting-group">
+  <label for="karaokeEnabled">Karaoke mode</label>
+  <p class="setting-help">
+    Highlight lyrics word by word in sync with the music.
+  </p>
+  <label class="karaoke-toggle">
+    <input
+      id="karaokeEnabled"
+      type="checkbox"
+      aria-label="Enable Karaoke mode"
+    >
+    <span>Enable Karaoke</span>
+  </label>
+</div>
           <div class="setting-group">
             <label>Active lyric color</label>
             <p class="setting-help">The color of the line currently being sung.</p>
