@@ -205,3 +205,40 @@ body{padding-bottom:150px}
 .settings-actions{display:grid;grid-template-columns:1fr 1fr}
 .settings-actions button{padding-left:10px;padding-right:10px}
 }
+
+/* Depusic Lyrics Display Fix */
+
+.lyrics-content {
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+  overflow-anchor: none;
+  scroll-behavior: auto;
+  white-space: normal;
+}
+
+.lyric-row {
+  width: 100%;
+  box-sizing: border-box;
+  transition: opacity 0.2s ease;
+}
+
+.lyric-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.lyric-row.active .lyric-line {
+  color: var(--active-lyric-color);
+  font-weight: 700;
+}
+
+.lyric-translation {
+  display: block;
+  direction: rtl;
+  text-align: center;
+}
+
+.lyrics-content .lyric-row[style*="display: none"] {
+  display: none !important;
+}
