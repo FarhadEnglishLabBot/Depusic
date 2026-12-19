@@ -254,8 +254,8 @@ body{padding-bottom:150px}
 }
 
 .lyrics-content .lyric-row.active .lyric-word {
-  color: var(--inactive-lyric-color, #f5f3ed);
-  font-weight: 500;
+  color: inherit;
+  font-weight: inherit;
 }
 
 .lyrics-content .lyric-row.active .lyric-word.karaoke-active {
