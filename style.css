@@ -263,3 +263,10 @@ body{padding-bottom:150px}
   font-weight: 800;
   text-shadow: 0 0 10px rgba(225, 197, 139, 0.22);
 }
+
+/* KARAOKE ACTIVE LINE */
+
+.lyrics-content .lyric-row.active .lyric-line.karaoke-line {
+  color: var(--inactive-lyric-color, #f5f3ed);
+  font-weight: 500;
+}
