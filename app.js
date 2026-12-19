@@ -1258,9 +1258,14 @@ function highlightLyric() {
     if (isActive) activeRow = row;
 
     const lineElement = row.querySelector('.lyric-line');
-    if (!lineElement) return;
+if (!lineElement) return;
 
-    const words = lineElement.querySelectorAll('.lyric-word');
+lineElement.classList.toggle(
+  'karaoke-line',
+  karaokeEnabled && isActive
+);
+
+const words = lineElement.querySelectorAll('.lyric-word');
     const originalText = state.lyrics[index].text;
 
     const lineStart = getLyricStartTime(index);
