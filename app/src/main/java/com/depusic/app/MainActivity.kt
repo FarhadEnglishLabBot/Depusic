@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -54,6 +57,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private val Ink = Color(0xFF11110F)
 private val Panel = Color(0xFF1B1B18)
@@ -74,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
     private val queue = mutableStateListOf<LocalTrack>()
+    private val playlists = mutableStateListOf<SavedPlaylist>()
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
     private val isPlaying = mutableStateOf(false)
@@ -104,6 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         connectPlaybackService()
+        playlists.addAll(PlaylistStore(this).load())
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
@@ -114,6 +120,7 @@ class MainActivity : ComponentActivity() {
             DepusicApp(
                 tracks = tracks,
                 queue = queue,
+                playlists = playlists,
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
                 position = currentPosition.value,
@@ -125,6 +132,10 @@ class MainActivity : ComponentActivity() {
                 onRemoveQueueItem = { index -> removeQueueItem(index) },
                 onMoveQueueItem = { from, to -> moveQueueItem(from, to) },
                 onClearQueue = { clearQueue() },
+                onCreatePlaylist = { createPlaylist(it) },
+                onAddToPlaylist = { track, id -> addTrackToPlaylist(track, id) },
+                onPlayPlaylist = { playPlaylist(it) },
+                onDeletePlaylist = { deletePlaylist(it) },
                 onPlayPause = { togglePlayback() },
                 onNext = { skipNext() },
                 onPrevious = { skipPrevious() },
@@ -292,6 +303,41 @@ class MainActivity : ComponentActivity() {
         currentQueueIndex.value = -1
     }
 
+    private fun createPlaylist(name: String) {
+        val cleanName = name.trim().take(50)
+        if (cleanName.isBlank() || playlists.any { it.name.equals(cleanName, true) }) return
+        playlists.add(SavedPlaylist(UUID.randomUUID().toString(), cleanName, emptyList()))
+        PlaylistStore(this).save(playlists)
+    }
+
+    private fun addTrackToPlaylist(track: LocalTrack, playlistId: String) {
+        val index = playlists.indexOfFirst { it.id == playlistId }
+        if (index < 0) return
+        val playlist = playlists[index]
+        if (track.id !in playlist.trackIds) {
+            playlists[index] = playlist.copy(trackIds = playlist.trackIds + track.id)
+            PlaylistStore(this).save(playlists)
+        }
+    }
+
+    private fun playPlaylist(playlist: SavedPlaylist) {
+        val controller = mediaController ?: return
+        val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
+        if (selected.isEmpty()) return
+        queue.clear()
+        queue.addAll(selected)
+        controller.setMediaItems(selected.map { mediaItem(it) }, 0, 0L)
+        controller.prepare()
+        controller.play()
+        currentQueueIndex.value = 0
+        nowPlaying.value = selected.first().title
+    }
+
+    private fun deletePlaylist(playlist: SavedPlaylist) {
+        playlists.removeAll { it.id == playlist.id }
+        PlaylistStore(this).save(playlists)
+    }
+
     private fun togglePlayback() {
         val controller = mediaController ?: return
         if (controller.isPlaying) controller.pause()
@@ -321,6 +367,7 @@ class MainActivity : ComponentActivity() {
 private fun DepusicApp(
     tracks: List<LocalTrack>,
     queue: List<LocalTrack>,
+    playlists: List<SavedPlaylist>,
     nowPlaying: String,
     isPlaying: Boolean,
     position: Long,
@@ -332,6 +379,10 @@ private fun DepusicApp(
     onRemoveQueueItem: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onClearQueue: () -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onAddToPlaylist: (LocalTrack, String) -> Unit,
+    onPlayPlaylist: (SavedPlaylist) -> Unit,
+    onDeletePlaylist: (SavedPlaylist) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -345,6 +396,9 @@ private fun DepusicApp(
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
     var showQueue by remember { mutableStateOf(false) }
     var seekValue by remember(position) { mutableStateOf(position.toFloat()) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var trackToAdd by remember { mutableStateOf<LocalTrack?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -396,6 +450,57 @@ private fun DepusicApp(
                 Text(tabs[selectedTab], color = MainText, fontSize = 29.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(16.dp))
 
+                if (showCreatePlaylist) {
+                    AlertDialog(
+                        onDismissRequest = { showCreatePlaylist = false },
+                        title = { Text("New playlist", color = MainText) },
+                        text = {
+                            OutlinedTextField(
+                                value = newPlaylistName,
+                                onValueChange = { newPlaylistName = it.take(50) },
+                                label = { Text("Playlist name") },
+                                singleLine = true
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                onCreatePlaylist(newPlaylistName)
+                                newPlaylistName = ""
+                                showCreatePlaylist = false
+                            }) { Text("Create", color = Gold) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") }
+                        },
+                        containerColor = Panel
+                    )
+                }
+                trackToAdd?.let { selectedTrack ->
+                    AlertDialog(
+                        onDismissRequest = { trackToAdd = null },
+                        title = { Text("Add to playlist", color = MainText) },
+                        text = {
+                            Column {
+                                if (playlists.isEmpty()) Text("Create a playlist first.", color = Muted)
+                                playlists.forEach { playlist ->
+                                    Text(
+                                        playlist.name + " (" + playlist.trackIds.size + ")",
+                                        color = MainText,
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            onAddToPlaylist(selectedTrack, playlist.id)
+                                            trackToAdd = null
+                                        }.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { trackToAdd = null }) { Text("Close", color = Gold) }
+                        },
+                        containerColor = Panel
+                    )
+                }
+
                 if (selectedTab == 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -443,8 +548,48 @@ private fun DepusicApp(
                                             "+ Queue",
                                             color = Gold,
                                             fontSize = 12.sp,
-                                            modifier = Modifier.clickable { onAddToQueue(track) }.padding(10.dp)
+                                            modifier = Modifier.clickable { onAddToQueue(track) }.padding(7.dp)
                                         )
+                                        Text(
+                                            "+ Playlist",
+                                            color = Gold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.clickable { trackToAdd = track }.padding(7.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (selectedTab == 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(playlists.size.toString() + " playlists", color = Muted, fontSize = 12.sp)
+                        Button(onClick = { showCreatePlaylist = true }) { Text("Create playlist") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (playlists.isEmpty()) {
+                        Text("No playlists yet. Create one to organize your music.", color = Muted)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(playlists, key = { _, playlist -> playlist.id }) { _, playlist ->
+                                Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).clickable { onPlayPlaylist(playlist) }) {
+                                            Text(playlist.name, color = MainText, fontWeight = FontWeight.Medium)
+                                            Text(playlist.trackIds.size.toString() + " tracks", color = Muted, fontSize = 12.sp)
+                                        }
+                                        Text("Delete", color = Muted,
+                                            modifier = Modifier.clickable { onDeletePlaylist(playlist) }.padding(8.dp))
                                     }
                                 }
                             }
