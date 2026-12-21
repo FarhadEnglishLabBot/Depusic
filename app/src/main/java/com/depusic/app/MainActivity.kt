@@ -3,7 +3,6 @@ package com.depusic.app
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
-import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,16 +22,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +49,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF11110F)
@@ -72,25 +74,58 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
+    private val queue = mutableStateListOf<LocalTrack>()
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
+    private val isPlaying = mutableStateOf(false)
+    private val currentPosition = mutableStateOf(0L)
+    private val totalDuration = mutableStateOf(0L)
+    private val currentQueueIndex = mutableStateOf(-1)
+
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val controller = mediaController
+            nowPlaying.value = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
+            currentQueueIndex.value = controller?.currentMediaItemIndex ?: -1
+            isPlaying.value = controller?.isPlaying == true
+            currentPosition.value = controller?.currentPosition ?: 0L
+            totalDuration.value = controller?.duration?.takeIf { it > 0 } ?: 0L
+        }
+
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying.value = playing
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val duration = mediaController?.duration ?: 0L
+            totalDuration.value = duration.takeIf { it > 0 } ?: 0L
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         connectPlaybackService()
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
             PackageManager.PERMISSION_GRANTED
-
         if (granted) loadLocalTracks()
 
         setContent {
             DepusicApp(
                 tracks = tracks,
+                queue = queue,
                 nowPlaying = nowPlaying.value,
+                isPlaying = isPlaying.value,
+                position = currentPosition.value,
+                duration = totalDuration.value,
+                currentQueueIndex = currentQueueIndex.value,
                 onPlay = { track -> playTrack(track) },
+                onAddToQueue = { track -> addToQueue(track) },
+                onPlayPause = { togglePlayback() },
+                onNext = { skipNext() },
+                onPrevious = { skipPrevious() },
+                onSeek = { position -> mediaController?.seekTo(position) },
                 onScan = { loadLocalTracks() },
                 permissionGranted = {
                     ContextCompat.checkSelfPermission(this, audioPermission()) ==
@@ -115,7 +150,11 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             try {
                 mediaController = future.get()
+                mediaController?.addListener(playerListener)
                 controllerReady.value = true
+                nowPlaying.value = mediaController?.currentMediaItem
+                    ?.mediaMetadata?.title?.toString() ?: "Nothing playing"
+                isPlaying.value = mediaController?.isPlaying == true
             } catch (_: Exception) {
                 controllerReady.value = false
             }
@@ -161,24 +200,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun playTrack(track: LocalTrack) {
-        val controller = mediaController ?: return
+    private fun mediaItem(track: LocalTrack): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .build()
-        controller.setMediaItem(
-            MediaItem.Builder()
-                .setUri(track.uri)
-                .setMediaMetadata(metadata)
-                .build()
-        )
+        return MediaItem.Builder()
+            .setMediaId(track.id.toString())
+            .setUri(track.uri)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun playTrack(track: LocalTrack) {
+        val controller = mediaController ?: return
+        val index = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        val orderedTracks = tracks.toList()
+        queue.clear()
+        queue.addAll(orderedTracks)
+        controller.setMediaItems(orderedTracks.map { mediaItem(it) }, index, 0L)
         controller.prepare()
         controller.play()
+        currentQueueIndex.value = index
         nowPlaying.value = track.title
     }
 
+    private fun addToQueue(track: LocalTrack) {
+        val controller = mediaController ?: return
+        controller.addMediaItem(mediaItem(track))
+        queue.add(track)
+        if (controller.mediaItemCount == 1 && controller.currentMediaItem == null) {
+            controller.prepare()
+            controller.play()
+        }
+    }
+
+    private fun togglePlayback() {
+        val controller = mediaController ?: return
+        if (controller.isPlaying) controller.pause()
+        else if (controller.mediaItemCount > 0) controller.play()
+    }
+
+    private fun skipNext() {
+        val controller = mediaController ?: return
+        if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
+    }
+
+    private fun skipPrevious() {
+        val controller = mediaController ?: return
+        if (controller.currentPosition > 3000L) controller.seekTo(0L)
+        else if (controller.hasPreviousMediaItem()) controller.seekToPreviousMediaItem()
+    }
+
     override fun onDestroy() {
+        mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
         super.onDestroy()
@@ -188,8 +263,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DepusicApp(
     tracks: List<LocalTrack>,
+    queue: List<LocalTrack>,
     nowPlaying: String,
+    isPlaying: Boolean,
+    position: Long,
+    duration: Long,
+    currentQueueIndex: Int,
     onPlay: (LocalTrack) -> Unit,
+    onAddToQueue: (LocalTrack) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
     onScan: () -> Unit,
     permissionGranted: () -> Boolean,
     onPermissionResult: (Boolean) -> Unit,
@@ -197,6 +282,18 @@ private fun DepusicApp(
 ) {
     var selectedTab by remember { mutableStateOf(1) }
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
+    var showQueue by remember { mutableStateOf(false) }
+    var seekValue by remember(position) { mutableStateOf(position.toFloat()) }
+
+    LaunchedEffect(controllerReady) {
+        if (controllerReady) {
+            while (true) {
+                delay(500)
+                // The activity supplies the latest playback position.
+            }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -204,6 +301,10 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
+    val safeDuration = duration.coerceAtLeast(0L)
+    val progress = if (safeDuration > 0) {
+        position.coerceIn(0L, safeDuration).toFloat()
+    } else 0f
 
     MaterialTheme {
         androidx.compose.material3.Scaffold(
@@ -216,10 +317,7 @@ private fun DepusicApp(
                             onClick = { selectedTab = index },
                             icon = {},
                             label = {
-                                Text(
-                                    title,
-                                    color = if (selectedTab == index) Gold else Muted
-                                )
+                                Text(title, color = if (selectedTab == index) Gold else Muted)
                             }
                         )
                     }
@@ -243,12 +341,7 @@ private fun DepusicApp(
                 }
 
                 Spacer(Modifier.height(26.dp))
-                Text(
-                    tabs[selectedTab],
-                    color = MainText,
-                    fontSize = 29.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Text(tabs[selectedTab], color = MainText, fontSize = 29.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(16.dp))
 
                 if (selectedTab == 1) {
@@ -261,8 +354,7 @@ private fun DepusicApp(
                         Button(onClick = {
                             if (hasPermission) onScan()
                             else permissionLauncher.launch(
-                                if (Build.VERSION.SDK_INT >= 33)
-                                    Manifest.permission.READ_MEDIA_AUDIO
+                                if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
                                 else Manifest.permission.READ_EXTERNAL_STORAGE
                             )
                         }) {
@@ -271,28 +363,36 @@ private fun DepusicApp(
                     }
                     Spacer(Modifier.height(10.dp))
                     if (!hasPermission) {
-                        Text(
-                            "Allow access to audio files to show music stored on this device.",
-                            color = Muted
-                        )
+                        Text("Allow access to audio files to show music stored on this device.", color = Muted)
                     } else if (tracks.isEmpty()) {
-                        Text(
-                            "No music files found. Add audio files to your device and scan again.",
-                            color = Muted
-                        )
+                        Text("No music files found. Add audio files to your device and scan again.", color = Muted)
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(tracks, key = { it.id }) { track ->
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
                                 Surface(
                                     color = Panel,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onPlay(track) }
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(Modifier.padding(14.dp)) {
-                                        Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
-                                        Text(track.artist, color = Muted, fontSize = 12.sp)
+                                    Row(
+                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).clickable { onPlay(track) }.padding(vertical = 6.dp)
+                                        ) {
+                                            Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                            Text(track.artist, color = Muted, fontSize = 12.sp)
+                                        }
+                                        Text(
+                                            "+ Queue",
+                                            color = Gold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.clickable { onAddToQueue(track) }.padding(10.dp)
+                                        )
                                     }
                                 }
                             }
@@ -323,25 +423,91 @@ private fun DepusicApp(
                             )
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                 }
 
-                Spacer(Modifier.height(14.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Panel,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                        Text(nowPlaying, color = MainText, fontSize = 14.sp)
-                        Text(
-                            if (controllerReady) "Playback engine ready" else "Connecting playback engine…",
-                            color = Muted,
-                            fontSize = 11.sp
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                            Text(
+                                if (controllerReady) "Engine ready" else "Connecting…",
+                                color = Muted,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Text(nowPlaying, color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Slider(
+                            value = progress,
+                            onValueChange = { seekValue = it },
+                            onValueChangeFinished = { onSeek(seekValue.toLong()) },
+                            valueRange = 0f..safeDuration.coerceAtLeast(1L).toFloat(),
+                            enabled = safeDuration > 0
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(formatTime(position), color = Muted, fontSize = 10.sp)
+                            Text(formatTime(duration), color = Muted, fontSize = 10.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onPrevious, enabled = controllerReady) {
+                                Text("|◀", color = MainText, fontSize = 20.sp)
+                            }
+                            IconButton(onClick = onPlayPause, enabled = controllerReady) {
+                                Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 27.sp)
+                            }
+                            IconButton(onClick = onNext, enabled = controllerReady) {
+                                Text("▶|", color = MainText, fontSize = 20.sp)
+                            }
+                            Text(
+                                if (showQueue) "Hide queue" else "Queue (${queue.size})",
+                                color = Gold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable { showQueue = !showQueue }.padding(start = 8.dp)
+                            )
+                        }
+                        if (showQueue) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("UP NEXT", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                            if (queue.isEmpty()) {
+                                Text("Queue is empty.", color = Muted, fontSize = 12.sp)
+                            } else {
+                                queue.take(5).forEachIndexed { index, track ->
+                                    Text(
+                                        "${if (index == currentQueueIndex) "♪ " else ""}${track.title} — ${track.artist}",
+                                        color = if (index == currentQueueIndex) Gold else Muted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(vertical = 3.dp)
+                                    )
+                                }
+                                if (queue.size > 5) Text("+ ${queue.size - 5} more", color = Muted, fontSize = 10.sp)
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    if (milliseconds <= 0L) return "0:00"
+    val totalSeconds = milliseconds / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
