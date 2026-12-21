@@ -121,6 +121,10 @@ class MainActivity : ComponentActivity() {
                 currentQueueIndex = currentQueueIndex.value,
                 onPlay = { track -> playTrack(track) },
                 onAddToQueue = { track -> addToQueue(track) },
+                onPlayQueueItem = { index -> playQueueItem(index) },
+                onRemoveQueueItem = { index -> removeQueueItem(index) },
+                onMoveQueueItem = { from, to -> moveQueueItem(from, to) },
+                onClearQueue = { clearQueue() },
                 onPlayPause = { togglePlayback() },
                 onNext = { skipNext() },
                 onPrevious = { skipPrevious() },
@@ -239,12 +243,53 @@ class MainActivity : ComponentActivity() {
 
     private fun addToQueue(track: LocalTrack) {
         val controller = mediaController ?: return
+        val wasEmpty = controller.mediaItemCount == 0
         controller.addMediaItem(mediaItem(track))
         queue.add(track)
-        if (controller.mediaItemCount == 1 && controller.currentMediaItem == null) {
+        if (wasEmpty) {
             controller.prepare()
             controller.play()
         }
+    }
+
+    private fun playQueueItem(index: Int) {
+        val controller = mediaController ?: return
+        if (index !in 0 until controller.mediaItemCount) return
+        controller.seekTo(index, 0L)
+        controller.play()
+    }
+
+    private fun removeQueueItem(index: Int) {
+        val controller = mediaController ?: return
+        if (index !in 0 until controller.mediaItemCount) return
+        controller.removeMediaItem(index)
+        if (index in queue.indices) queue.removeAt(index)
+        if (controller.mediaItemCount == 0) {
+            nowPlaying.value = "Nothing playing"
+            isPlaying.value = false
+            currentPosition.value = 0L
+            totalDuration.value = 0L
+            currentQueueIndex.value = -1
+        }
+    }
+
+    private fun moveQueueItem(from: Int, to: Int) {
+        val controller = mediaController ?: return
+        if (from !in queue.indices || to !in queue.indices || from == to) return
+        controller.moveMediaItem(from, to)
+        val moved = queue.removeAt(from)
+        queue.add(to, moved)
+        currentQueueIndex.value = controller.currentMediaItemIndex
+    }
+
+    private fun clearQueue() {
+        mediaController?.clearMediaItems()
+        queue.clear()
+        nowPlaying.value = "Nothing playing"
+        isPlaying.value = false
+        currentPosition.value = 0L
+        totalDuration.value = 0L
+        currentQueueIndex.value = -1
     }
 
     private fun togglePlayback() {
@@ -283,6 +328,10 @@ private fun DepusicApp(
     currentQueueIndex: Int,
     onPlay: (LocalTrack) -> Unit,
     onAddToQueue: (LocalTrack) -> Unit,
+    onPlayQueueItem: (Int) -> Unit,
+    onRemoveQueueItem: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onClearQueue: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -485,19 +534,39 @@ private fun DepusicApp(
                         }
                         if (showQueue) {
                             Spacer(Modifier.height(6.dp))
-                            Text("UP NEXT", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("UP NEXT", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                                if (queue.isNotEmpty()) {
+                                    Text("Clear", color = Muted, fontSize = 11.sp,
+                                        modifier = Modifier.clickable { onClearQueue() }.padding(6.dp))
+                                }
+                            }
                             if (queue.isEmpty()) {
                                 Text("Queue is empty.", color = Muted, fontSize = 12.sp)
                             } else {
-                                queue.take(5).forEachIndexed { index, track ->
-                                    Text(
-                                        "${if (index == currentQueueIndex) "♪ " else ""}${track.title} — ${track.artist}",
-                                        color = if (index == currentQueueIndex) Gold else Muted,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(vertical = 3.dp)
-                                    )
+                                queue.forEachIndexed { index, track ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            (if (index == currentQueueIndex) "♪ " else "") + track.title + " — " + track.artist,
+                                            color = if (index == currentQueueIndex) Gold else Muted,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.weight(1f).clickable { onPlayQueueItem(index) }.padding(vertical = 5.dp)
+                                        )
+                                        Text("↑", color = if (index > 0) Gold else Muted,
+                                            modifier = Modifier.clickable(enabled = index > 0) { onMoveQueueItem(index, index - 1) }.padding(horizontal = 7.dp, vertical = 4.dp))
+                                        Text("↓", color = if (index < queue.lastIndex) Gold else Muted,
+                                            modifier = Modifier.clickable(enabled = index < queue.lastIndex) { onMoveQueueItem(index, index + 1) }.padding(horizontal = 7.dp, vertical = 4.dp))
+                                        Text("×", color = Muted,
+                                            modifier = Modifier.clickable { onRemoveQueueItem(index) }.padding(horizontal = 7.dp, vertical = 4.dp))
+                                    }
                                 }
-                                if (queue.size > 5) Text("+ ${queue.size - 5} more", color = Muted, fontSize = 10.sp)
                             }
                         }
                     }
