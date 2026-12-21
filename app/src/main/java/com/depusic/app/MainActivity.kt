@@ -125,9 +125,7 @@ class MainActivity : ComponentActivity() {
     private fun loadLocalTracks() {
         lifecycleScope.launch {
             val result = mutableListOf<LocalTrack>()
-            val collection = MediaStore.Audio.Media.getContentUri(
-                MediaStore.VOLUME_EXTERNAL
-            )
+            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             val projection = arrayOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
