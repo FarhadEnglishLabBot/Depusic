@@ -399,6 +399,7 @@ private fun DepusicApp(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var trackToAdd by remember { mutableStateOf<LocalTrack?>(null) }
+    var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -471,6 +472,23 @@ private fun DepusicApp(
                         },
                         dismissButton = {
                             TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") }
+                        },
+                        containerColor = Panel
+                    )
+                }
+                playlistToDelete?.let { selectedPlaylist ->
+                    AlertDialog(
+                        onDismissRequest = { playlistToDelete = null },
+                        title = { Text("Delete playlist?", color = MainText) },
+                        text = { Text("Delete \"${selectedPlaylist.name}\"? The audio files will not be deleted.", color = Muted) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                onDeletePlaylist(selectedPlaylist)
+                                playlistToDelete = null
+                            }) { Text("Delete", color = Gold) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { playlistToDelete = null }) { Text("Cancel", color = MainText) }
                         },
                         containerColor = Panel
                     )
@@ -589,7 +607,7 @@ private fun DepusicApp(
                                             Text(playlist.trackIds.size.toString() + " tracks", color = Muted, fontSize = 12.sp)
                                         }
                                         Text("Delete", color = Muted,
-                                            modifier = Modifier.clickable { onDeletePlaylist(playlist) }.padding(8.dp))
+                                            modifier = Modifier.clickable { playlistToDelete = playlist }.padding(8.dp))
                                     }
                                 }
                             }
