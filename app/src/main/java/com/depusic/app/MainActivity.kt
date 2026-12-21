@@ -33,7 +33,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +135,19 @@ class MainActivity : ComponentActivity() {
                 },
                 controllerReady = controllerReady.value
             )
+        }
+
+        lifecycleScope.launch {
+            while (true) {
+                val controller = mediaController
+                if (controller != null) {
+                    currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
+                    totalDuration.value = controller.duration.takeIf { it > 0 } ?: 0L
+                    isPlaying.value = controller.isPlaying
+                    currentQueueIndex.value = controller.currentMediaItemIndex
+                }
+                delay(500)
+            }
         }
     }
 
@@ -284,15 +296,6 @@ private fun DepusicApp(
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
     var showQueue by remember { mutableStateOf(false) }
     var seekValue by remember(position) { mutableStateOf(position.toFloat()) }
-
-    LaunchedEffect(controllerReady) {
-        if (controllerReady) {
-            while (true) {
-                delay(500)
-                // The activity supplies the latest playback position.
-            }
-        }
-    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
