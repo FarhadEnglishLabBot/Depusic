@@ -35,6 +35,10 @@ class PlaylistStore(context: Context) {
                 }
             }
         } catch (_: Exception) {
+            // Preserve the original payload for possible recovery.
+            preferences.edit()
+                .putString("playlists_corrupt_backup", raw)
+                .apply()
             emptyList()
         }
     }
