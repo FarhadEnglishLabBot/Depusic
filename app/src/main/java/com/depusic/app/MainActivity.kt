@@ -11,6 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +40,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -599,11 +605,11 @@ private fun DepusicApp(
                                             Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
                                             Text(track.artist, color = Muted, fontSize = 12.sp)
                                         }
-                                        Text(
-                                            if (track.id in favorites) "♥" else "♡",
-                                            color = Gold,
+                                        FavoriteHeart(
+                                            isFavorite = track.id in favorites,
+                                            onClick = { onToggleFavorite(track.id) },
                                             fontSize = 18.sp,
-                                            modifier = Modifier.clickable { onToggleFavorite(track.id) }.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                         )
                                         Text(
                                             "+ Queue",
@@ -708,11 +714,11 @@ private fun DepusicApp(
                         ) {
                             Text(nowPlaying, color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                             if (currentTrackId != null) {
-                                Text(
-                                    if (currentTrackId in favorites) "♥" else "♡",
-                                    color = Gold,
+                                FavoriteHeart(
+                                    isFavorite = currentTrackId in favorites,
+                                    onClick = { onToggleFavorite(currentTrackId) },
                                     fontSize = 20.sp,
-                                    modifier = Modifier.clickable { onToggleFavorite(currentTrackId) }.padding(start = 10.dp)
+                                    modifier = Modifier.padding(start = 10.dp)
                                 )
                             }
                         }
@@ -793,6 +799,54 @@ private fun DepusicApp(
             }
         }
     }
+}
+
+@Composable
+private fun FavoriteHeart(
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    val scale = remember { Animatable(1f) }
+    var previousFavorite by remember { mutableStateOf(isFavorite) }
+    val heartColor by animateColorAsState(
+        targetValue = if (isFavorite) Gold else Muted,
+        animationSpec = tween(durationMillis = 180),
+        label = "favoriteHeartColor"
+    )
+
+    LaunchedEffect(isFavorite) {
+        if (previousFavorite != isFavorite) {
+            if (isFavorite) {
+                scale.animateTo(1.28f, animationSpec = tween(durationMillis = 110))
+                scale.animateTo(
+                    1f,
+                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 650f)
+                )
+            } else {
+                scale.animateTo(0.9f, animationSpec = tween(durationMillis = 75))
+                scale.animateTo(
+                    1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f)
+                )
+            }
+            previousFavorite = isFavorite
+        }
+    }
+
+    Text(
+        text = if (isFavorite) "♥" else "♡",
+        color = heartColor,
+        fontSize = fontSize,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clickable(onClick = onClick)
+            .padding(2.dp)
+    )
 }
 
 private fun formatTime(milliseconds: Long): String {
