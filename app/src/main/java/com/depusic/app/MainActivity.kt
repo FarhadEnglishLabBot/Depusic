@@ -417,7 +417,7 @@ private fun DepusicApp(
     onPermissionResult: (Boolean) -> Unit,
     controllerReady: Boolean
 ) {
-    var selectedTab by remember { mutableStateOf(1) }
+    var selectedTab by remember { mutableStateOf(0) }
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
     var showQueue by remember { mutableStateOf(false) }
     var seekValue by remember(position) { mutableStateOf(position.toFloat()) }
@@ -546,7 +546,93 @@ private fun DepusicApp(
                     )
                 }
 
-                if (selectedTab == 1) {
+                if (selectedTab == 0) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Panel,
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text("Your music, your mood.", color = MainText, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Text("Your personal music space.", color = Muted, fontSize = 13.sp)
+                                Spacer(Modifier.height(18.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tracks.size.toString(), color = Gold, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                        Text("Songs", color = Muted, fontSize = 12.sp)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(favorites.size.toString(), color = Gold, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                        Text("Favorites", color = Muted, fontSize = 12.sp)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(playlists.size.toString(), color = Gold, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                        Text("Playlists", color = Muted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text("QUICK ACCESS", color = Gold, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { selectedTab = 1 },
+                            color = Panel,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Music Library", color = MainText, fontWeight = FontWeight.Medium)
+                                    Text("Browse and play songs on this device", color = Muted, fontSize = 12.sp)
+                                }
+                                Text("→", color = Gold, fontSize = 20.sp)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                showFavoritesOnly = true
+                                selectedTab = 1
+                            },
+                            color = Panel,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Favorites", color = MainText, fontWeight = FontWeight.Medium)
+                                    Text("Your saved tracks", color = Muted, fontSize = 12.sp)
+                                }
+                                Text("♥", color = Gold, fontSize = 20.sp)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { selectedTab = 2 },
+                            color = Panel,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Playlists", color = MainText, fontWeight = FontWeight.Medium)
+                                    Text("Organize your music your way", color = Muted, fontSize = 12.sp)
+                                }
+                                Text("→", color = Gold, fontSize = 20.sp)
+                            }
+                        }
+                        if (!hasPermission) {
+                            Text(
+                                "Allow music access in Library to scan songs stored on this device.",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                } else if (selectedTab == 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -669,19 +755,10 @@ private fun DepusicApp(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(Modifier.padding(20.dp)) {
-                            Text(
-                                when (selectedTab) {
-                                    0 -> "Your music, your mood."
-                                    2 -> "Playlists are next."
-                                    else -> "Settings are being prepared."
-                                },
-                                color = MainText,
-                                fontSize = 18.sp
-                            )
+                            Text("Settings are being prepared.", color = MainText, fontSize = 18.sp)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                if (selectedTab == 0) "Explore your local collection in Library."
-                                else "This section will be implemented in the next milestone.",
+                                "Playback, appearance, storage and privacy controls will be added here.",
                                 color = Muted,
                                 fontSize = 13.sp
                             )
