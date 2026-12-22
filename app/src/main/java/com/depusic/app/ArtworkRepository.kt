@@ -1,7 +1,11 @@
 package com.depusic.app
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.graphics.BitmapFactory
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -191,6 +195,69 @@ object ArtworkRepository {
             BitmapFactory.decodeFile(file.absolutePath, options)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun exportSavedArtworkToGallery(
+        context: Context,
+        albumId: Long,
+        album: String,
+        artist: String
+    ): Boolean {
+        if (albumId <= 0L) return false
+        val source = artworkFile(context, albumId)
+        if (!source.isFile) return false
+        val safeName = (album.ifBlank { "Depusic cover" } + " - " + artist)
+            .replace(Regex("[\\\\/:*?\\"<>|]"), "_")
+            .trim()
+            .take(100)
+            .ifBlank { "Depusic cover" }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "$safeName.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/Depusic"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val destination = resolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: return false
+                try {
+                    resolver.openOutputStream(destination)?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Could not open gallery destination")
+                    val ready = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(destination, ready, null, null) > 0
+                } catch (error: Exception) {
+                    resolver.delete(destination, null, null)
+                    throw error
+                }
+            } else {
+                val directory = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "Depusic"
+                )
+                if (!directory.exists() && !directory.mkdirs()) return false
+                val destination = File(directory, "$safeName.jpg")
+                source.copyTo(destination, overwrite = true)
+                android.media.MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(destination.absolutePath),
+                    arrayOf("image/jpeg"),
+                    null
+                )
+                true
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
