@@ -111,6 +111,19 @@ class MainActivity : ComponentActivity() {
     private val artworkSearchLoading = mutableStateOf(false)
     private val artworkSearchMessage = mutableStateOf("")
     private val artworkRevision = mutableStateOf(0)
+    private var pendingGalleryExport: Triple<Long, String, String>? = null
+
+    private val galleryPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val request = pendingGalleryExport
+        pendingGalleryExport = null
+        if (granted && request != null) {
+            exportArtworkToGallery(request.first, request.second, request.third)
+        } else if (!granted) {
+            artworkSearchMessage.value = "Storage permission denied. The cover was not exported."
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -187,7 +200,10 @@ class MainActivity : ComponentActivity() {
                 onSearchArtwork = { album, artist -> searchArtwork(album, artist) },
                 onUseOnlineArtwork = { albumId, url -> useOnlineArtwork(albumId, url) },
                 onSaveLocalArtwork = { albumId, uri -> saveLocalArtwork(albumId, uri) },
-                onRestoreArtwork = { albumId -> restoreArtwork(albumId) }
+                onRestoreArtwork = { albumId -> restoreArtwork(albumId) },
+                onExportArtwork = { albumId, album, artist ->
+                    exportArtworkToGallery(albumId, album, artist)
+                }
             )
         }
 
@@ -255,6 +271,31 @@ class MainActivity : ComponentActivity() {
                 AlbumArtworkCache.remove(albumId)
                 artworkRevision.value++
                 artworkSearchMessage.value = "Original artwork restored."
+            }
+        }
+    }
+
+    private fun exportArtworkToGallery(albumId: Long, album: String, artist: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingGalleryExport = Triple(albumId, album, artist)
+            galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        lifecycleScope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                ArtworkRepository.exportSavedArtworkToGallery(
+                    this@MainActivity, albumId, album, artist
+                )
+            }
+            artworkSearchMessage.value = if (exported) {
+                "Cover exported to Pictures/Depusic in your gallery."
+            } else {
+                "Could not export the cover. Select and save a cover first."
             }
         }
     }
@@ -513,7 +554,8 @@ private fun DepusicApp(
     onSearchArtwork: (String, String) -> Unit,
     onUseOnlineArtwork: (Long, String) -> Unit,
     onSaveLocalArtwork: (Long, Uri) -> Unit,
-    onRestoreArtwork: (Long) -> Unit
+    onRestoreArtwork: (Long) -> Unit,
+    onExportArtwork: (Long, String, String) -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
@@ -634,6 +676,17 @@ private fun DepusicApp(
                                     }
                                 }
                                 Text(artworkSearchMessage, color = Muted, fontSize = 12.sp)
+                                TextButton(
+                                    onClick = {
+                                        onExportArtwork(
+                                            targetAlbum.albumId,
+                                            targetAlbum.album,
+                                            targetAlbum.artist
+                                        )
+                                    }
+                                ) {
+                                    Text("Save selected cover to phone gallery", color = Gold)
+                                }
                                 if (artworkResults.isNotEmpty()) {
                                     LazyColumn(modifier = Modifier.height(250.dp)) {
                                         itemsIndexed(artworkResults) { _, result ->
