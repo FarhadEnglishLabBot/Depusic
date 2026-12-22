@@ -568,6 +568,7 @@ private fun DepusicApp(
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
+    var artistViewMode by remember { mutableStateOf(0) }
     var libraryCategory by remember { mutableStateOf("Songs") }
     var selectedLibraryGroup by remember { mutableStateOf<String?>(null) }
     var artworkAlbum by remember { mutableStateOf<LocalTrack?>(null) }
@@ -932,12 +933,22 @@ private fun DepusicApp(
                                 )
                             }
                         }
-                        Text(
-                            "Sort: $sortLabel ↻",
-                            color = Gold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.clickable { librarySort = (librarySort + 1) % 3 }.padding(6.dp)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (libraryCategory == "Artists") {
+                                Text(
+                                    if (artistViewMode == 0) "Grid" else "List",
+                                    color = Gold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.clickable { artistViewMode = 1 - artistViewMode }.padding(6.dp)
+                                )
+                            }
+                            Text(
+                                "Sort: $sortLabel ↻",
+                                color = Gold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable { librarySort = (librarySort + 1) % 3 }.padding(6.dp)
+                            )
+                        }
                     }
                     if (selectedLibraryGroup != null) {
                         Row(
@@ -949,6 +960,17 @@ private fun DepusicApp(
                             Text("  /  $selectedLibraryGroup", color = Muted, fontSize = 12.sp)
                         }
                     }
+                    if (selectedLibraryGroup != null && libraryCategory == "Artists") {
+                        val artistTracks = selectedGroupTracks
+                        val albumCount = artistTracks.map { it.album }.distinct().size
+                        Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(selectedLibraryGroup ?: "", color = Gold, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Text("${artistTracks.size} songs  ·  $albumCount albums", color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
                     if (!hasPermission) {
                         Text("Allow access to audio files to show music stored on this device.", color = Muted)
                     } else if (visibleTracks.isEmpty()) {
@@ -958,6 +980,38 @@ private fun DepusicApp(
                             color = Muted
                         )
                     } else if (libraryCategory != "Songs" && selectedLibraryGroup == null) {
+                        if (libraryCategory == "Artists" && artistViewMode == 1) {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(libraryGroups.toList().chunked(2), key = { _, pair -> pair.firstOrNull()?.first.orEmpty() }) { _, pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                        pair.forEach { entry ->
+                                            val artistName = entry.first
+                                            val artistTracks = entry.second
+                                            Surface(
+                                                color = Panel,
+                                                shape = RoundedCornerShape(16.dp),
+                                                modifier = Modifier.weight(1f).clickable { selectedLibraryGroup = artistName }
+                                            ) {
+                                                Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Surface(color = Color(0xFF292821), shape = RoundedCornerShape(50.dp), modifier = Modifier.size(58.dp)) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(artistName.take(1).uppercase(), color = Gold, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(9.dp))
+                                                    Text(artistName, color = MainText, fontWeight = FontWeight.Medium, maxLines = 1)
+                                                    Text("${artistTracks.size} tracks", color = Muted, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -995,6 +1049,7 @@ private fun DepusicApp(
                                     }
                                 }
                             }
+                        }
                         }
                     } else {
                         val tracksToShow = if (libraryCategory == "Songs") visibleTracks else selectedGroupTracks
