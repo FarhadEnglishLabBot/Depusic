@@ -116,19 +116,19 @@ object ArtworkRepository {
 
     fun saveSelectedArtwork(context: Context, albumId: Long, imageUrl: String): Boolean {
         if (albumId <= 0L || !imageUrl.startsWith("https://coverartarchive.org/")) return false
-        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT
-            readTimeout = READ_TIMEOUT
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "image/*")
-        }
-
         return try {
-            if (connection.responseCode !in 200..299) return false
-            if (!connection.contentType.orEmpty().startsWith("image/")) return false
-            val bytes = connection.inputStream.use { input ->
+            val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT
+                readTimeout = READ_TIMEOUT
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "image/*")
+            }
+            try {
+                if (connection.responseCode !in 200..299) return false
+                if (!connection.contentType.orEmpty().startsWith("image/")) return false
+                val bytes = connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 var total = 0
@@ -141,15 +141,18 @@ object ArtworkRepository {
                 }
                 output.toByteArray()
             }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
-            val sample = calculateSampleSize(bounds.outWidth, bounds.outHeight, 1200, 1200)
-            val options = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return false
-            persistBitmap(context, albumId, bitmap)
-        } finally {
-            connection.disconnect()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+                val sample = calculateSampleSize(bounds.outWidth, bounds.outHeight, 1200, 1200)
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return false
+                persistBitmap(context, albumId, bitmap)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -179,7 +182,13 @@ object ArtworkRepository {
         val file = artworkFile(context, albumId)
         if (!file.isFile) return null
         return try {
-            BitmapFactory.decodeFile(file.absolutePath)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, 256, 256)
+            }
+            BitmapFactory.decodeFile(file.absolutePath, options)
         } catch (_: Exception) {
             null
         }
@@ -191,16 +200,21 @@ object ArtworkRepository {
 
     private fun persistBitmap(context: Context, albumId: Long, bitmap: Bitmap): Boolean {
         val file = artworkFile(context, albumId)
+        val temporary = File(file.parentFile, "${file.name}.tmp")
         return try {
             file.parentFile?.mkdirs()
-            val saved = file.outputStream().use {
+            val saved = temporary.outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
             }
-            if (!bitmap.isRecycled) bitmap.recycle()
-            saved
+            if (!saved) return false
+            if (file.exists() && !file.delete()) return false
+            if (!temporary.renameTo(file)) return false
+            true
         } catch (_: Exception) {
-            if (!bitmap.isRecycled) bitmap.recycle()
             false
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            if (temporary.exists()) temporary.delete()
         }
     }
 
@@ -212,7 +226,7 @@ object ArtworkRepository {
         if (height > reqHeight || width > reqWidth) {
             var halfHeight = height / 2
             var halfWidth = width / 2
-            while (halfHeight / sample >= reqHeight && halfWidth / sample >= reqWidth) {
+            while (halfHeight / sample >= reqHeight || halfWidth / sample >= reqWidth) {
                 sample *= 2
             }
         }
