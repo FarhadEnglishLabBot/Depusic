@@ -1,4 +1,5 @@
 name: Android Debug APK
+# Rebuild after correcting image sampling bounds.
 # Validate the new album artwork repository.
 # Rebuild after album artwork cache optimization.
 # Rebuild the native APK after the album artwork import fix.
