@@ -1,8 +1,8 @@
 package com.depusic.app
 
 import android.Manifest
-import android.content.ComponentName
 import android.graphics.BitmapFactory
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -16,9 +16,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,8 +25,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,16 +44,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,8 +83,8 @@ private data class LocalTrack(
     val title: String,
     val artist: String,
     val album: String,
-    val albumId: Long,
     val folder: String,
+    val albumId: Long,
     val duration: Long,
     val uri: Uri
 )
@@ -223,8 +221,8 @@ class MainActivity : ComponentActivity() {
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.ALBUM_ID,
                 MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                MediaStore.Audio.Media.ALBUM_ID,
                 MediaStore.Audio.Media.DURATION
             )
             val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -236,8 +234,8 @@ class MainActivity : ComponentActivity() {
                     val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                     val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                    val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                     val folderCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                    val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                     val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
                     while (cursor.moveToNext()) {
@@ -247,12 +245,12 @@ class MainActivity : ComponentActivity() {
                             ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
                         val album = cursor.getString(albumCol)
                             ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
-                        val albumId = cursor.getLong(albumIdCol)
                         val folder = cursor.getString(folderCol)
                             ?.takeUnless { it.isBlank() } ?: "Unknown folder"
+                        val albumId = cursor.getLong(albumIdCol)
                         val duration = cursor.getLong(durationCol)
                         val uri = Uri.withAppendedPath(collection, id.toString())
-                        result += LocalTrack(id, title, artist, album, albumId, folder, duration, uri)
+                        result += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
                     }
                 }
             } catch (_: SecurityException) {
@@ -348,7 +346,8 @@ class MainActivity : ComponentActivity() {
         PlaylistStore(this).save(playlists)
     }
 
-    private fun addTrackToPlaylist(track: LocalTrack, playlistId: String) {        val index = playlists.indexOfFirst { it.id == playlistId }
+    private fun addTrackToPlaylist(track: LocalTrack, playlistId: String) {
+        val index = playlists.indexOfFirst { it.id == playlistId }
         if (index < 0) return
         val playlist = playlists[index]
         if (track.id !in playlist.trackIds) {
@@ -359,7 +358,8 @@ class MainActivity : ComponentActivity() {
 
     private fun playPlaylist(playlist: SavedPlaylist) {
         val controller = mediaController ?: return
-        val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }        if (selected.isEmpty()) return
+        val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
+        if (selected.isEmpty()) return
         queue.clear()
         queue.addAll(selected)
         controller.setMediaItems(selected.map { mediaItem(it) }, 0, 0L)
@@ -697,7 +697,8 @@ private fun DepusicApp(
                                 if (showFavoritesOnly) "All songs" else "Favorites (${favorites.size})",
                                 color = Gold,
                                 fontSize = 11.sp,
-                                modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)                            )
+                                modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)
+                            )
                             Button(onClick = {
                             if (hasPermission) onScan()
                             else permissionLauncher.launch(
@@ -707,7 +708,8 @@ private fun DepusicApp(
                         }) {
                                 Text(if (hasPermission) "Rescan" else "Allow music access")
                             }
-                        }                    }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = libraryQuery,
@@ -786,14 +788,7 @@ private fun DepusicApp(
                                         }
                                         Column(Modifier.weight(1f)) {
                                             Text(groupName, color = MainText, fontWeight = FontWeight.Medium)
-                                            val albumArtist = groupTracks.firstOrNull()?.artist
-                                            Text(
-                                                if (libraryCategory == "Albums" && !albumArtist.isNullOrBlank())
-                                                    "${groupTracks.size} tracks · $albumArtist"
-                                                else "${groupTracks.size} tracks",
-                                                color = Muted,
-                                                fontSize = 12.sp
-                                            )
+                                            Text("${groupTracks.size} tracks", color = Muted, fontSize = 12.sp)
                                         }
                                         Text("›", color = Gold, fontSize = 22.sp)
                                     }
@@ -1014,33 +1009,81 @@ private fun DepusicApp(
 }
 
 @Composable
+private fun FavoriteHeart(
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    val scale = remember { Animatable(1f) }
+    var previousFavorite by remember { mutableStateOf(isFavorite) }
+    val heartColor by animateColorAsState(
+        targetValue = if (isFavorite) Gold else Muted,
+        animationSpec = tween(durationMillis = 180),
+        label = "favoriteHeartColor"
+    )
+
+    LaunchedEffect(isFavorite) {
+        if (previousFavorite != isFavorite) {
+            if (isFavorite) {
+                scale.animateTo(1.28f, animationSpec = tween(durationMillis = 110))
+                scale.animateTo(
+                    1f,
+                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 650f)
+                )
+            } else {
+                scale.animateTo(0.9f, animationSpec = tween(durationMillis = 75))
+                scale.animateTo(
+                    1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f)
+                )
+            }
+            previousFavorite = isFavorite
+        }
+    }
+
+    Text(
+        text = if (isFavorite) "♥" else "♡",
+        color = heartColor,
+        fontSize = fontSize,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clickable(onClick = onClick)
+            .padding(2.dp)
+    )
+}
+
+private fun formatTime(milliseconds: Long): String {
+    if (milliseconds <= 0L) return "0:00"
+    val totalSeconds = milliseconds / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+
+@Composable
 private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
         key1 = albumId
     ) {
-        value = if (albumId <= 0L) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                try {
-                    val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
-                    context.contentResolver.openInputStream(artworkUri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
-                } catch (_: Exception) {
-                    null
+        value = if (albumId <= 0L) null else withContext(Dispatchers.IO) {
+            try {
+                val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
+                context.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
                 }
+            } catch (_: Exception) {
+                null
             }
         }
     }
-
-    Surface(
-        modifier = modifier,
-        color = Color(0xFF292821),
-        shape = RoundedCornerShape(10.dp)
-    ) {
+    Surface(modifier = modifier, color = Color(0xFF292821), shape = RoundedCornerShape(10.dp)) {
         val image = bitmap.value
         if (image != null) {
             androidx.compose.foundation.Image(
@@ -1048,3 +1091,10 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
                 contentDescription = "Album artwork",
                 modifier = Modifier.fillMaxSize()
             )
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("♫", color = Gold, fontSize = 22.sp)
+            }
+        }
+    }
+}
