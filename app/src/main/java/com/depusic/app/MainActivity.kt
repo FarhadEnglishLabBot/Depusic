@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -571,6 +572,7 @@ private fun DepusicApp(
     var artistViewMode by remember { mutableStateOf(0) }
     var libraryCategory by remember { mutableStateOf("Songs") }
     var selectedLibraryGroup by remember { mutableStateOf<String?>(null) }
+    var selectedArtistAlbum by remember { mutableStateOf<String?>(null) }
     var artworkAlbum by remember { mutableStateOf<LocalTrack?>(null) }
 
     val localArtworkPicker = rememberLauncherForActivityResult(
@@ -612,6 +614,10 @@ private fun DepusicApp(
         else -> emptyMap()
     }
     val selectedGroupTracks = selectedLibraryGroup?.let { libraryGroups[it].orEmpty() }.orEmpty()
+    val artistAlbumGroups = if (libraryCategory == "Artists" && selectedLibraryGroup != null) {
+        selectedGroupTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    } else emptyMap()
+    val artistTracksToShow = selectedArtistAlbum?.let { artistAlbumGroups[it].orEmpty() } ?: selectedGroupTracks
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
@@ -929,6 +935,7 @@ private fun DepusicApp(
                                     modifier = Modifier.clickable {
                                         libraryCategory = category
                                         selectedLibraryGroup = null
+                                        selectedArtistAlbum = null
                                     }.padding(vertical = 8.dp)
                                 )
                             }
@@ -956,18 +963,55 @@ private fun DepusicApp(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("‹  All $libraryCategory", color = Gold, fontSize = 12.sp,
-                                modifier = Modifier.clickable { selectedLibraryGroup = null }.padding(vertical = 8.dp))
+                                modifier = Modifier.clickable { selectedLibraryGroup = null; selectedArtistAlbum = null }.padding(vertical = 8.dp))
                             Text("  /  $selectedLibraryGroup", color = Muted, fontSize = 12.sp)
+                            if (selectedArtistAlbum != null) {
+                                Text("  /  $selectedArtistAlbum", color = Muted, fontSize = 12.sp)
+                            }
                         }
                     }
                     if (selectedLibraryGroup != null && libraryCategory == "Artists") {
                         val artistTracks = selectedGroupTracks
-                        val albumCount = artistTracks.map { it.album }.distinct().size
+                        val albumCount = artistAlbumGroups.size
                         Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp)) {
                                 Text(selectedLibraryGroup ?: "", color = Gold, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.height(6.dp))
                                 Text("${artistTracks.size} songs  ·  $albumCount albums", color = Muted, fontSize = 12.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Text("ALBUMS", color = Gold, fontSize = 10.sp, letterSpacing = 1.2.sp)
+                                Spacer(Modifier.height(8.dp))
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    itemsIndexed(artistAlbumGroups.toList(), key = { _, album -> album.first }) { _, albumEntry ->
+                                        val albumName = albumEntry.first
+                                        val albumTracks = albumEntry.second
+                                        Surface(
+                                            color = if (selectedArtistAlbum == albumName) Color(0xFF302B20) else Color(0xFF24241F),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.width(132.dp).clickable {
+                                                selectedArtistAlbum = if (selectedArtistAlbum == albumName) null else albumName
+                                            }
+                                        ) {
+                                            Column(Modifier.padding(9.dp)) {
+                                                AlbumArtwork(
+                                                    albumId = albumTracks.firstOrNull()?.albumId ?: -1L,
+                                                    artworkRevision = artworkRevision,
+                                                    modifier = Modifier.fillMaxWidth().height(104.dp)
+                                                )
+                                                Spacer(Modifier.height(7.dp))
+                                                Text(albumName, color = MainText, fontSize = 12.sp, maxLines = 2)
+                                                Text("${albumTracks.size} tracks", color = Muted, fontSize = 10.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (selectedArtistAlbum != null) {
+                                    TextButton(onClick = { selectedArtistAlbum = null }) {
+                                        Text("Show all artist tracks", color = Gold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -993,7 +1037,7 @@ private fun DepusicApp(
                                             Surface(
                                                 color = Panel,
                                                 shape = RoundedCornerShape(16.dp),
-                                                modifier = Modifier.weight(1f).clickable { selectedLibraryGroup = artistName }
+                                                modifier = Modifier.weight(1f).clickable { selectedLibraryGroup = artistName; selectedArtistAlbum = null }
                                             ) {
                                                 Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                                     Surface(color = Color(0xFF292821), shape = RoundedCornerShape(50.dp), modifier = Modifier.size(58.dp)) {
@@ -1022,7 +1066,7 @@ private fun DepusicApp(
                                 Surface(
                                     color = Panel,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedLibraryGroup = groupName }
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedLibraryGroup = groupName; selectedArtistAlbum = null }
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1052,7 +1096,7 @@ private fun DepusicApp(
                         }
                         }
                     } else {
-                        val tracksToShow = if (libraryCategory == "Songs") visibleTracks else selectedGroupTracks
+                        val tracksToShow = if (libraryCategory == "Songs") visibleTracks else if (libraryCategory == "Artists") artistTracksToShow else selectedGroupTracks
                         if (tracksToShow.isEmpty()) {
                             Text("No tracks in this section.", color = Muted)
                         } else {
