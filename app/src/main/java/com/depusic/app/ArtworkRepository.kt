@@ -207,7 +207,7 @@ object ArtworkRepository {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)
             }
             if (!saved) return false
-            if (file.exists() && !file.delete()) return false
+            // Rename the completed temporary file over the previous cover in one operation.
             if (!temporary.renameTo(file)) return false
             true
         } catch (_: Exception) {
