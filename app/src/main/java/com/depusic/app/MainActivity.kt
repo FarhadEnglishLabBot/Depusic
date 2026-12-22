@@ -1076,7 +1076,8 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
             try {
                 val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
                 context.contentResolver.openInputStream(artworkUri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeStream(stream, null, options)?.asImageBitmap()
                 }
             } catch (_: Exception) {
                 null
