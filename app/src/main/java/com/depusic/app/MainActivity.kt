@@ -1,7 +1,9 @@
 package com.depusic.app
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -1066,6 +1069,19 @@ private fun formatTime(milliseconds: Long): String {
 }
 
 
+
+private object AlbumArtworkCache {
+    private val cache = object : LruCache<Long, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: Bitmap): Int = value.byteCount
+    }
+
+    fun get(albumId: Long): Bitmap? = cache.get(albumId)
+
+    fun put(albumId: Long, bitmap: Bitmap) {
+        if (albumId > 0L && !bitmap.isRecycled) cache.put(albumId, bitmap)
+    }
+}
+
 @Composable
 private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -1075,11 +1091,16 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
     ) {
         value = if (albumId <= 0L) null else withContext(Dispatchers.IO) {
             try {
-                val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
-                context.contentResolver.openInputStream(artworkUri)?.use { stream ->
-                    val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-                    BitmapFactory.decodeStream(stream, null, options)?.asImageBitmap()
+                val cached = AlbumArtworkCache.get(albumId)
+                val decoded = cached ?: run {
+                    val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
+                    context.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        BitmapFactory.decodeStream(stream, null, options)
+                    }
                 }
+                if (decoded != null && cached == null) AlbumArtworkCache.put(albumId, decoded)
+                decoded?.asImageBitmap()
             } catch (_: Exception) {
                 null
             }
@@ -1091,6 +1112,7 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
             androidx.compose.foundation.Image(
                 bitmap = image,
                 contentDescription = "Album artwork",
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
