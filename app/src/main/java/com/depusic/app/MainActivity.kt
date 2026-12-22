@@ -2,6 +2,7 @@ package com.depusic.app
 
 import android.Manifest
 import android.content.ComponentName
+import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,7 +16,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -43,12 +47,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,7 +67,9 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -76,6 +84,7 @@ private data class LocalTrack(
     val title: String,
     val artist: String,
     val album: String,
+    val albumId: Long,
     val folder: String,
     val duration: Long,
     val uri: Uri
@@ -213,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.ALBUM_ID,
                 MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
                 MediaStore.Audio.Media.DURATION
             )
@@ -225,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                     val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                     val folderCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
                     val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
@@ -235,11 +246,12 @@ class MainActivity : ComponentActivity() {
                             ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
                         val album = cursor.getString(albumCol)
                             ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
+                        val albumId = cursor.getLong(albumIdCol)
                         val folder = cursor.getString(folderCol)
                             ?.takeUnless { it.isBlank() } ?: "Unknown folder"
                         val duration = cursor.getLong(durationCol)
                         val uri = Uri.withAppendedPath(collection, id.toString())
-                        result += LocalTrack(id, title, artist, album, folder, duration, uri)
+                        result += LocalTrack(id, title, artist, album, albumId, folder, duration, uri)
                     }
                 }
             } catch (_: SecurityException) {
@@ -347,8 +359,7 @@ class MainActivity : ComponentActivity() {
 
     private fun playPlaylist(playlist: SavedPlaylist) {
         val controller = mediaController ?: return
-        val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
-        if (selected.isEmpty()) return
+        val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }        if (selected.isEmpty()) return
         queue.clear()
         queue.addAll(selected)
         controller.setMediaItems(selected.map { mediaItem(it) }, 0, 0L)
@@ -697,8 +708,7 @@ private fun DepusicApp(
                         }) {
                                 Text(if (hasPermission) "Rescan" else "Allow music access")
                             }
-                        }
-                    }
+                        }                    }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = libraryQuery,
@@ -768,9 +778,23 @@ private fun DepusicApp(
                                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        if (libraryCategory == "Albums") {
+                                            AlbumArtwork(
+                                                albumId = groupTracks.firstOrNull()?.albumId ?: -1L,
+                                                modifier = Modifier.size(54.dp)
+                                            )
+                                            Spacer(Modifier.size(12.dp))
+                                        }
                                         Column(Modifier.weight(1f)) {
                                             Text(groupName, color = MainText, fontWeight = FontWeight.Medium)
-                                            Text("${groupTracks.size} tracks", color = Muted, fontSize = 12.sp)
+                                            val albumArtist = groupTracks.firstOrNull()?.artist
+                                            Text(
+                                                if (libraryCategory == "Albums" && !albumArtist.isNullOrBlank())
+                                                    "${groupTracks.size} tracks · $albumArtist"
+                                                else "${groupTracks.size} tracks",
+                                                color = Muted,
+                                                fontSize = 12.sp
+                                            )
                                         }
                                         Text("›", color = Gold, fontSize = 22.sp)
                                     }
@@ -985,6 +1009,51 @@ private fun DepusicApp(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
+    val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        key1 = albumId
+    ) {
+        value = if (albumId <= 0L) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                try {
+                    val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
+                    applicationContext.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        color = Color(0xFF292821),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        val image = bitmap.value
+        if (image != null) {
+            androidx.compose.foundation.Image(
+                bitmap = image,
+                contentDescription = "Album artwork",
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("♪", color = Gold, fontSize = 24.sp)
             }
         }
     }
