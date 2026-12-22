@@ -107,6 +107,10 @@ class MainActivity : ComponentActivity() {
     private val currentPosition = mutableStateOf(0L)
     private val totalDuration = mutableStateOf(0L)
     private val currentQueueIndex = mutableStateOf(-1)
+    private val artworkResults = mutableStateListOf<ArtworkResult>()
+    private val artworkSearchLoading = mutableStateOf(false)
+    private val artworkSearchMessage = mutableStateOf("")
+    private val artworkRevision = mutableStateOf(0)
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -175,7 +179,15 @@ class MainActivity : ComponentActivity() {
                 onPermissionResult = { allowed ->
                     if (allowed) loadLocalTracks()
                 },
-                controllerReady = controllerReady.value
+                controllerReady = controllerReady.value,
+                artworkResults = artworkResults,
+                artworkSearchLoading = artworkSearchLoading.value,
+                artworkSearchMessage = artworkSearchMessage.value,
+                artworkRevision = artworkRevision.value,
+                onSearchArtwork = { album, artist -> searchArtwork(album, artist) },
+                onUseOnlineArtwork = { albumId, url -> useOnlineArtwork(albumId, url) },
+                onSaveLocalArtwork = { albumId, uri -> saveLocalArtwork(albumId, uri) },
+                onRestoreArtwork = { albumId -> restoreArtwork(albumId) }
             )
         }
 
@@ -190,6 +202,59 @@ class MainActivity : ComponentActivity() {
                     currentTrackId.value = controller.currentMediaItem?.mediaId?.toLongOrNull()
                 }
                 delay(500)
+            }
+        }
+    }
+
+    private fun searchArtwork(album: String, artist: String) {
+        artworkResults.clear()
+        artworkSearchMessage.value = "Searching…"
+        artworkSearchLoading.value = true
+        lifecycleScope.launch {
+            val results = withContext(Dispatchers.IO) {
+                try { ArtworkRepository.search(album, artist) } catch (_: Exception) { emptyList() }
+            }
+            artworkResults.clear()
+            artworkResults.addAll(results)
+            artworkSearchLoading.value = false
+            artworkSearchMessage.value = if (results.isEmpty()) "No matching covers found. Try another spelling."
+                else "${results.size} results found."
+        }
+    }
+
+    private fun useOnlineArtwork(albumId: Long, imageUrl: String) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                ArtworkRepository.saveSelectedArtwork(this@MainActivity, albumId, imageUrl)
+            }
+            if (saved) {
+                AlbumArtworkCache.remove(albumId)
+                artworkRevision.value++
+                artworkSearchMessage.value = "Cover saved."
+            } else artworkSearchMessage.value = "Could not save this cover. Try another result."
+        }
+    }
+
+    private fun saveLocalArtwork(albumId: Long, uri: Uri) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                ArtworkRepository.saveLocalArtwork(this@MainActivity, albumId, uri)
+            }
+            if (saved) {
+                AlbumArtworkCache.remove(albumId)
+                artworkRevision.value++
+                artworkSearchMessage.value = "Cover updated from your phone."
+            } else artworkSearchMessage.value = "Could not use this image."
+        }
+    }
+
+    private fun restoreArtwork(albumId: Long) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            ArtworkRepository.removeSavedArtwork(this@MainActivity, albumId)
+            withContext(Dispatchers.Main) {
+                AlbumArtworkCache.remove(albumId)
+                artworkRevision.value++
+                artworkSearchMessage.value = "Original artwork restored."
             }
         }
     }
@@ -440,7 +505,15 @@ private fun DepusicApp(
     onScan: () -> Unit,
     permissionGranted: () -> Boolean,
     onPermissionResult: (Boolean) -> Unit,
-    controllerReady: Boolean
+    controllerReady: Boolean,
+    artworkResults: List<ArtworkResult>,
+    artworkSearchLoading: Boolean,
+    artworkSearchMessage: String,
+    artworkRevision: Int,
+    onSearchArtwork: (String, String) -> Unit,
+    onUseOnlineArtwork: (Long, String) -> Unit,
+    onSaveLocalArtwork: (Long, Uri) -> Unit,
+    onRestoreArtwork: (Long) -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     var hasPermission by remember { mutableStateOf(permissionGranted()) }
@@ -455,6 +528,14 @@ private fun DepusicApp(
     var librarySort by remember { mutableStateOf(0) }
     var libraryCategory by remember { mutableStateOf("Songs") }
     var selectedLibraryGroup by remember { mutableStateOf<String?>(null) }
+    var artworkAlbum by remember { mutableStateOf<LocalTrack?>(null) }
+
+    val localArtworkPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val target = artworkAlbum
+        if (uri != null && target != null) onSaveLocalArtwork(target.albumId, uri)
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -530,6 +611,63 @@ private fun DepusicApp(
                 Spacer(Modifier.height(26.dp))
                 Text(tabs[selectedTab], color = MainText, fontSize = 29.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(16.dp))
+
+                artworkAlbum?.let { targetAlbum ->
+                    var searchAlbum by remember(targetAlbum.id) { mutableStateOf(targetAlbum.album) }
+                    var searchArtist by remember(targetAlbum.id) { mutableStateOf(targetAlbum.artist) }
+                    AlertDialog(
+                        onDismissRequest = { artworkAlbum = null },
+                        title = { Text("Manage album cover", color = MainText) },
+                        text = {
+                            Column {
+                                Text(targetAlbum.album, color = Gold, fontWeight = FontWeight.SemiBold)
+                                OutlinedTextField(value = searchAlbum, onValueChange = { searchAlbum = it },
+                                    label = { Text("Album") }, singleLine = true)
+                                OutlinedTextField(value = searchArtist, onValueChange = { searchArtist = it },
+                                    label = { Text("Artist") }, singleLine = true)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onSearchArtwork(searchAlbum, searchArtist) }) {
+                                        Text(if (artworkSearchLoading) "Searching…" else "Find online", color = Gold)
+                                    }
+                                    TextButton(onClick = { localArtworkPicker.launch(arrayOf("image/*")) }) {
+                                        Text("Choose from phone", color = Gold)
+                                    }
+                                }
+                                Text(artworkSearchMessage, color = Muted, fontSize = 12.sp)
+                                if (artworkResults.isNotEmpty()) {
+                                    LazyColumn(modifier = Modifier.height(250.dp)) {
+                                        itemsIndexed(artworkResults) { _, result ->
+                                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                ArtworkPreview(result.imageUrl, Modifier.size(58.dp))
+                                                Spacer(Modifier.size(10.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(result.title, color = MainText, fontSize = 13.sp)
+                                                    Text(result.artist, color = Muted, fontSize = 11.sp)
+                                                }
+                                                TextButton(onClick = {
+                                                    onUseOnlineArtwork(targetAlbum.albumId, result.imageUrl)
+                                                }) { Text("Use", color = Gold) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { artworkAlbum = null }) { Text("Done", color = Gold) }
+                        },
+                        dismissButton = {
+                            Row {
+                                TextButton(onClick = { onRestoreArtwork(targetAlbum.albumId) }) {
+                                    Text("Restore original", color = Muted)
+                                }
+                                TextButton(onClick = { artworkAlbum = null }) { Text("Close", color = MainText) }
+                            }
+                        },
+                        containerColor = Panel
+                    )
+                }
 
                 if (showCreatePlaylist) {
                     AlertDialog(
@@ -786,6 +924,7 @@ private fun DepusicApp(
                                         if (libraryCategory == "Albums") {
                                             AlbumArtwork(
                                                 albumId = groupTracks.firstOrNull()?.albumId ?: -1L,
+                                                artworkRevision = artworkRevision,
                                                 modifier = Modifier.size(54.dp)
                                             )
                                             Spacer(Modifier.size(12.dp))
@@ -793,6 +932,11 @@ private fun DepusicApp(
                                         Column(Modifier.weight(1f)) {
                                             Text(groupName, color = MainText, fontWeight = FontWeight.Medium)
                                             Text("${groupTracks.size} tracks", color = Muted, fontSize = 12.sp)
+                                        }
+                                        if (libraryCategory == "Albums" && (groupTracks.firstOrNull()?.albumId ?: -1L) > 0L) {
+                                            TextButton(onClick = { artworkAlbum = groupTracks.firstOrNull() }) {
+                                                Text("Cover", color = Gold, fontSize = 11.sp)
+                                            }
                                         }
                                         Text("›", color = Gold, fontSize = 22.sp)
                                     }
@@ -1013,6 +1157,25 @@ private fun DepusicApp(
 }
 
 @Composable
+private fun ArtworkPreview(url: String, modifier: Modifier = Modifier) {
+    val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null, key1 = url
+    ) {
+        value = withContext(Dispatchers.IO) {
+            try { ArtworkRepository.loadPreview(url)?.asImageBitmap() } catch (_: Exception) { null }
+        }
+    }
+    Surface(modifier = modifier, color = Panel, shape = RoundedCornerShape(8.dp)) {
+        bitmap.value?.let {
+            androidx.compose.foundation.Image(bitmap = it, contentDescription = "Artwork preview",
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("♫", color = Gold)
+        }
+    }
+}
+
+@Composable
 private fun FavoriteHeart(
     isFavorite: Boolean,
     onClick: () -> Unit,
@@ -1080,26 +1243,29 @@ private object AlbumArtworkCache {
     fun put(albumId: Long, bitmap: Bitmap) {
         if (albumId > 0L && !bitmap.isRecycled) cache.put(albumId, bitmap)
     }
+
+    fun remove(albumId: Long) { cache.remove(albumId) }
 }
 
 @Composable
-private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
+private fun AlbumArtwork(albumId: Long, artworkRevision: Int, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
-        key1 = albumId
+        key1 = albumId to artworkRevision
     ) {
         value = if (albumId <= 0L) null else withContext(Dispatchers.IO) {
             try {
-                val cached = AlbumArtworkCache.get(albumId)
-                val decoded = cached ?: run {
+                val saved = ArtworkRepository.loadSavedArtwork(context, albumId)
+                val cached = if (saved == null) AlbumArtworkCache.get(albumId) else null
+                val decoded = saved ?: cached ?: run {
                     val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
                     context.contentResolver.openInputStream(artworkUri)?.use { stream ->
                         val options = BitmapFactory.Options().apply { inSampleSize = 4 }
                         BitmapFactory.decodeStream(stream, null, options)
                     }
                 }
-                if (decoded != null && cached == null) AlbumArtworkCache.put(albumId, decoded)
+                if (decoded != null && cached == null && saved == null) AlbumArtworkCache.put(albumId, decoded)
                 decoded?.asImageBitmap()
             } catch (_: Exception) {
                 null
