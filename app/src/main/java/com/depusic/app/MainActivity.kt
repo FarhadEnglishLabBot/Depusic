@@ -565,6 +565,7 @@ private fun DepusicApp(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var trackToAdd by remember { mutableStateOf<LocalTrack?>(null) }
+    var trackDetails by remember { mutableStateOf<LocalTrack?>(null) }
     var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
@@ -767,6 +768,29 @@ private fun DepusicApp(
                         },
                         dismissButton = {
                             TextButton(onClick = { playlistToDelete = null }) { Text("Cancel", color = MainText) }
+                        },
+                        containerColor = Panel
+                    )
+                }
+                trackDetails?.let { selectedTrack ->
+                    AlertDialog(
+                        onDismissRequest = { trackDetails = null },
+                        title = { Text("Track details", color = Gold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                Text(selectedTrack.title, color = MainText, fontWeight = FontWeight.SemiBold)
+                                DetailLine("Artist", selectedTrack.artist)
+                                DetailLine("Album", selectedTrack.album)
+                                DetailLine("Folder", selectedTrack.folder)
+                                DetailLine("Duration", formatTime(selectedTrack.duration))
+                                DetailLine("Media ID", selectedTrack.id.toString())
+                                DetailLine("Source", "Audio stored on this device")
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { trackDetails = null }) {
+                                Text("Close", color = Gold)
+                            }
                         },
                         containerColor = Panel
                     )
@@ -1139,6 +1163,12 @@ private fun DepusicApp(
                                                 fontSize = 11.sp,
                                                 modifier = Modifier.clickable { trackToAdd = track }.padding(7.dp)
                                             )
+                                            Text(
+                                                "Details",
+                                                color = Muted,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.clickable { trackDetails = track }.padding(7.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1306,6 +1336,19 @@ private fun DepusicApp(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(label, color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.width(12.dp))
+        Text(value, color = MainText, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
