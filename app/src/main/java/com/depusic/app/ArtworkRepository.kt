@@ -209,7 +209,7 @@ object ArtworkRepository {
         if (!source.isFile) return false
         val safeName = (album.ifBlank { "Depusic cover" } + " - " + artist)
             .replace('/', '_')
-            .replace('\\\\', '_')
+            .replace('\\', '_')
             .replace(':', '_')
             .replace('*', '_')
             .replace('?', '_')
