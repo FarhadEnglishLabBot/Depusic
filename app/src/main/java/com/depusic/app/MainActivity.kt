@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
     private val tracks = mutableStateListOf<LocalTrack>()
     private val queue = mutableStateListOf<LocalTrack>()
     private val playlists = mutableStateListOf<SavedPlaylist>()
+    private val favorites = mutableStateListOf<Long>()
+    private val currentTrackId = mutableStateOf<Long?>(null)
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
     private val isPlaying = mutableStateOf(false)
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val controller = mediaController
             nowPlaying.value = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
+            currentTrackId.value = mediaItem?.mediaId?.toLongOrNull()
             currentQueueIndex.value = controller?.currentMediaItemIndex ?: -1
             isPlaying.value = controller?.isPlaying == true
             currentPosition.value = controller?.currentPosition ?: 0L
@@ -110,6 +113,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
+        favorites.addAll(FavoritesStore(this).load())
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
@@ -121,6 +125,8 @@ class MainActivity : ComponentActivity() {
                 tracks = tracks,
                 queue = queue,
                 playlists = playlists,
+                favorites = favorites,
+                currentTrackId = currentTrackId.value,
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
                 position = currentPosition.value,
@@ -136,6 +142,7 @@ class MainActivity : ComponentActivity() {
                 onAddToPlaylist = { track, id -> addTrackToPlaylist(track, id) },
                 onPlayPlaylist = { playPlaylist(it) },
                 onDeletePlaylist = { deletePlaylist(it) },
+                onToggleFavorite = { toggleFavorite(it) },
                 onPlayPause = { togglePlayback() },
                 onNext = { skipNext() },
                 onPrevious = { skipPrevious() },
@@ -160,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     totalDuration.value = controller.duration.takeIf { it > 0 } ?: 0L
                     isPlaying.value = controller.isPlaying
                     currentQueueIndex.value = controller.currentMediaItemIndex
+                    currentTrackId.value = controller.currentMediaItem?.mediaId?.toLongOrNull()
                 }
                 delay(500)
             }
@@ -281,6 +289,7 @@ class MainActivity : ComponentActivity() {
             currentPosition.value = 0L
             totalDuration.value = 0L
             currentQueueIndex.value = -1
+            currentTrackId.value = null
         }
     }
 
@@ -333,6 +342,13 @@ class MainActivity : ComponentActivity() {
         nowPlaying.value = selected.first().title
     }
 
+    private fun toggleFavorite(trackId: Long) {
+        if (trackId < 0L) return
+        if (trackId in favorites) favorites.remove(trackId)
+        else favorites.add(trackId)
+        FavoritesStore(this).save(favorites)
+    }
+
     private fun deletePlaylist(playlist: SavedPlaylist) {
         playlists.removeAll { it.id == playlist.id }
         PlaylistStore(this).save(playlists)
@@ -368,6 +384,8 @@ private fun DepusicApp(
     tracks: List<LocalTrack>,
     queue: List<LocalTrack>,
     playlists: List<SavedPlaylist>,
+    favorites: List<Long>,
+    currentTrackId: Long?,
     nowPlaying: String,
     isPlaying: Boolean,
     position: Long,
@@ -383,6 +401,7 @@ private fun DepusicApp(
     onAddToPlaylist: (LocalTrack, String) -> Unit,
     onPlayPlaylist: (SavedPlaylist) -> Unit,
     onDeletePlaylist: (SavedPlaylist) -> Unit,
+    onToggleFavorite: (Long) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -400,6 +419,7 @@ private fun DepusicApp(
     var newPlaylistName by remember { mutableStateOf("") }
     var trackToAdd by remember { mutableStateOf<LocalTrack?>(null) }
     var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
+    var showFavoritesOnly by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -408,6 +428,7 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
+    val visibleTracks = if (showFavoritesOnly) tracks.filter { it.id in favorites } else tracks
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
@@ -525,28 +546,44 @@ private fun DepusicApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${tracks.size} local tracks", color = Muted, fontSize = 12.sp)
-                        Button(onClick = {
+                        Text(
+                            if (showFavoritesOnly) "${visibleTracks.size} favorite tracks" else "${tracks.size} local tracks",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (showFavoritesOnly) "All songs" else "Favorites (${favorites.size})",
+                                color = Gold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)
+                            )
+                            Button(onClick = {
                             if (hasPermission) onScan()
                             else permissionLauncher.launch(
                                 if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
                                 else Manifest.permission.READ_EXTERNAL_STORAGE
                             )
                         }) {
-                            Text(if (hasPermission) "Rescan" else "Allow music access")
+                                Text(if (hasPermission) "Rescan" else "Allow music access")
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
                     if (!hasPermission) {
                         Text("Allow access to audio files to show music stored on this device.", color = Muted)
-                    } else if (tracks.isEmpty()) {
-                        Text("No music files found. Add audio files to your device and scan again.", color = Muted)
+                    } else if (visibleTracks.isEmpty()) {
+                        Text(
+                            if (showFavoritesOnly) "No favorites yet. Tap the heart beside a song to save it here."
+                            else "No music files found. Add audio files to your device and scan again.",
+                            color = Muted
+                        )
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
+                            itemsIndexed(visibleTracks, key = { _, track -> track.id }) { _, track ->
                                 Surface(
                                     color = Panel,
                                     shape = RoundedCornerShape(14.dp),
@@ -562,6 +599,12 @@ private fun DepusicApp(
                                             Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
                                             Text(track.artist, color = Muted, fontSize = 12.sp)
                                         }
+                                        Text(
+                                            if (track.id in favorites) "♥" else "♡",
+                                            color = Gold,
+                                            fontSize = 18.sp,
+                                            modifier = Modifier.clickable { onToggleFavorite(track.id) }.padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
                                         Text(
                                             "+ Queue",
                                             color = Gold,
@@ -659,7 +702,20 @@ private fun DepusicApp(
                                 fontSize = 10.sp
                             )
                         }
-                        Text(nowPlaying, color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(nowPlaying, color = MainText, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            if (currentTrackId != null) {
+                                Text(
+                                    if (currentTrackId in favorites) "♥" else "♡",
+                                    color = Gold,
+                                    fontSize = 20.sp,
+                                    modifier = Modifier.clickable { onToggleFavorite(currentTrackId) }.padding(start = 10.dp)
+                                )
+                            }
+                        }
                         Slider(
                             value = progress,
                             onValueChange = { seekValue = it },
