@@ -75,6 +75,8 @@ private data class LocalTrack(
     val id: Long,
     val title: String,
     val artist: String,
+    val album: String,
+    val folder: String,
     val duration: Long,
     val uri: Uri
 )
@@ -210,6 +212,8 @@ class MainActivity : ComponentActivity() {
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM,
+                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
                 MediaStore.Audio.Media.DURATION
             )
             val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -220,6 +224,8 @@ class MainActivity : ComponentActivity() {
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                     val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                     val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val folderCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
                     val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
                     while (cursor.moveToNext()) {
@@ -227,9 +233,13 @@ class MainActivity : ComponentActivity() {
                         val title = cursor.getString(titleCol) ?: "Unknown title"
                         val artist = cursor.getString(artistCol)
                             ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
+                        val album = cursor.getString(albumCol)
+                            ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
+                        val folder = cursor.getString(folderCol)
+                            ?.takeUnless { it.isBlank() } ?: "Unknown folder"
                         val duration = cursor.getLong(durationCol)
                         val uri = Uri.withAppendedPath(collection, id.toString())
-                        result += LocalTrack(id, title, artist, duration, uri)
+                        result += LocalTrack(id, title, artist, album, folder, duration, uri)
                     }
                 }
             } catch (_: SecurityException) {
@@ -428,6 +438,8 @@ private fun DepusicApp(
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
+    var libraryCategory by remember { mutableStateOf("Songs") }
+    var selectedLibraryGroup by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -440,7 +452,9 @@ private fun DepusicApp(
         (!showFavoritesOnly || track.id in favorites) &&
             (libraryQuery.isBlank() ||
                 track.title.contains(libraryQuery.trim(), ignoreCase = true) ||
-                track.artist.contains(libraryQuery.trim(), ignoreCase = true))
+                track.artist.contains(libraryQuery.trim(), ignoreCase = true) ||
+                track.album.contains(libraryQuery.trim(), ignoreCase = true) ||
+                track.folder.contains(libraryQuery.trim(), ignoreCase = true))
     }
     val visibleTracks = when (librarySort) {
         1 -> filteredTracks.sortedBy { it.artist.lowercase() }
@@ -452,6 +466,13 @@ private fun DepusicApp(
         2 -> "Longest"
         else -> "Title"
     }
+    val libraryGroups = when (libraryCategory) {
+        "Albums" -> visibleTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        "Artists" -> visibleTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        "Folders" -> visibleTracks.groupBy { it.folder }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        else -> emptyMap()
+    }
+    val selectedGroupTracks = selectedLibraryGroup?.let { libraryGroups[it].orEmpty() }.orEmpty()
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
@@ -681,21 +702,46 @@ private fun DepusicApp(
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = libraryQuery,
-                        onValueChange = { libraryQuery = it },
+                        onValueChange = { libraryQuery = it; selectedLibraryGroup = null },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Search songs or artists") }
+                        label = { Text("Search songs, artists, albums or folders") }
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            listOf("Songs", "Albums", "Artists", "Folders").forEach { category ->
+                                Text(
+                                    category,
+                                    color = if (libraryCategory == category) Gold else Muted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (libraryCategory == category) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.clickable {
+                                        libraryCategory = category
+                                        selectedLibraryGroup = null
+                                    }.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
                         Text(
-                            "Sort: $sortLabel  ↻",
+                            "Sort: $sortLabel ↻",
                             color = Gold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { librarySort = (librarySort + 1) % 3 }.padding(8.dp)
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { librarySort = (librarySort + 1) % 3 }.padding(6.dp)
                         )
+                    }
+                    if (selectedLibraryGroup != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("‹  All $libraryCategory", color = Gold, fontSize = 12.sp,
+                                modifier = Modifier.clickable { selectedLibraryGroup = null }.padding(vertical = 8.dp))
+                            Text("  /  $selectedLibraryGroup", color = Muted, fontSize = 12.sp)
+                        }
                     }
                     if (!hasPermission) {
                         Text("Allow access to audio files to show music stored on this device.", color = Muted)
@@ -705,45 +751,76 @@ private fun DepusicApp(
                             else "No music files found. Add audio files to your device and scan again.",
                             color = Muted
                         )
-                    } else {
+                    } else if (libraryCategory != "Songs" && selectedLibraryGroup == null) {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(visibleTracks, key = { _, track -> track.id }) { _, track ->
+                            itemsIndexed(libraryGroups.toList(), key = { _, entry -> entry.first }) { _, entry ->
+                                val groupName = entry.first
+                                val groupTracks = entry.second
                                 Surface(
                                     color = Panel,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedLibraryGroup = groupName }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f).clickable { onPlay(track) }.padding(vertical = 6.dp)
-                                        ) {
-                                            Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
-                                            Text(track.artist, color = Muted, fontSize = 12.sp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(groupName, color = MainText, fontWeight = FontWeight.Medium)
+                                            Text("${groupTracks.size} tracks", color = Muted, fontSize = 12.sp)
                                         }
-                                        FavoriteHeart(
-                                            isFavorite = track.id in favorites,
-                                            onClick = { onToggleFavorite(track.id) },
-                                            fontSize = 18.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                        )
-                                        Text(
-                                            "+ Queue",
-                                            color = Gold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.clickable { onAddToQueue(track) }.padding(7.dp)
-                                        )
-                                        Text(
-                                            "+ Playlist",
-                                            color = Gold,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.clickable { trackToAdd = track }.padding(7.dp)
-                                        )
+                                        Text("›", color = Gold, fontSize = 22.sp)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val tracksToShow = if (libraryCategory == "Songs") visibleTracks else selectedGroupTracks
+                        if (tracksToShow.isEmpty()) {
+                            Text("No tracks in this section.", color = Muted)
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(tracksToShow, key = { _, track -> track.id }) { _, track ->
+                                    Surface(
+                                        color = Panel,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f).clickable { onPlay(track) }.padding(vertical = 6.dp)
+                                            ) {
+                                                Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                Text(track.artist + " · " + track.album, color = Muted, fontSize = 12.sp)
+                                            }
+                                            FavoriteHeart(
+                                                isFavorite = track.id in favorites,
+                                                onClick = { onToggleFavorite(track.id) },
+                                                fontSize = 18.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
+                                            Text(
+                                                "+ Queue",
+                                                color = Gold,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.clickable { onAddToQueue(track) }.padding(7.dp)
+                                            )
+                                            Text(
+                                                "+ Playlist",
+                                                color = Gold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.clickable { trackToAdd = track }.padding(7.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
