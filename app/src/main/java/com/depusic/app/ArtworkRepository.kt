@@ -74,6 +74,46 @@ object ArtworkRepository {
         }
     }
 
+    fun loadPreview(imageUrl: String): Bitmap? {
+        if (!imageUrl.startsWith("https://coverartarchive.org/")) return null
+        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT
+            readTimeout = READ_TIMEOUT
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "image/*")
+        }
+        return try {
+            if (connection.responseCode !in 200..299 ||
+                !connection.contentType.orEmpty().startsWith("image/")) return null
+            val bytes = connection.inputStream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 2 * 1024 * 1024) return null
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, 240, 240)
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun saveSelectedArtwork(context: Context, albumId: Long, imageUrl: String): Boolean {
         if (albumId <= 0L || !imageUrl.startsWith("https://coverartarchive.org/")) return false
         val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
