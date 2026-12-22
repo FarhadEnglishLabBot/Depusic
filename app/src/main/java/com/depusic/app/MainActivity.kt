@@ -971,6 +971,7 @@ private fun DepusicApp(
                         }
                     }
                     if (selectedLibraryGroup != null && libraryCategory == "Artists") {
+                        ArtistProfileCard(artistName = selectedLibraryGroup.orEmpty())
                         val artistTracks = selectedGroupTracks
                         val albumCount = artistAlbumGroups.size
                         Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1304,6 +1305,108 @@ private fun DepusicApp(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArtistProfileCard(artistName: String) {
+    val context = LocalContext.current
+    val profile = produceState<ArtistProfile?>(
+        initialValue = null,
+        key1 = artistName
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ArtistProfileRepository.fetch(artistName)
+        }
+    }
+
+    Surface(
+        color = Panel,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        val data = profile.value
+        if (data == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("ARTIST PROFILE", color = Gold, fontSize = 10.sp, letterSpacing = 1.2.sp)
+                Spacer(Modifier.width(10.dp))
+                Text("Loading information…", color = Muted, fontSize = 11.sp)
+            }
+        } else {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ArtistPortrait(data.imageUrl, Modifier.size(88.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(data.title, color = Gold, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("ARTIST PROFILE", color = Muted, fontSize = 9.sp, letterSpacing = 1.2.sp)
+                        Text("Source: English Wikipedia", color = Muted, fontSize = 10.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(data.summary, color = MainText, fontSize = 12.sp, lineHeight = 18.sp)
+                if (data.pageUrl != null) {
+                    Text(
+                        "Read source article ↗",
+                        color = Gold,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .clickable {
+                                try {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            Uri.parse(data.pageUrl)
+                                        )
+                                    )
+                                } catch (_: Exception) { }
+                            }
+                            .padding(top = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistPortrait(imageUrl: String?, modifier: Modifier = Modifier) {
+    val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        key1 = imageUrl
+    ) {
+        value = if (imageUrl.isNullOrBlank()) null else withContext(Dispatchers.IO) {
+            try {
+                if (!imageUrl.startsWith("https://upload.wikimedia.org/")) null
+                else {
+                    val connection = java.net.URL(imageUrl).openConnection().apply {
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                    }
+                    connection.getInputStream().use { stream ->
+                        val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        BitmapFactory.decodeStream(stream, null, options)?.asImageBitmap()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    Surface(modifier = modifier, color = Color(0xFF292821), shape = RoundedCornerShape(12.dp)) {
+        bitmap.value?.let {
+            androidx.compose.foundation.Image(
+                bitmap = it,
+                contentDescription = "Artist portrait",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("♫", color = Gold, fontSize = 26.sp)
         }
     }
 }
