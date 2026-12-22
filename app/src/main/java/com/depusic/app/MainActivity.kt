@@ -426,6 +426,8 @@ private fun DepusicApp(
     var trackToAdd by remember { mutableStateOf<LocalTrack?>(null) }
     var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
     var showFavoritesOnly by remember { mutableStateOf(false) }
+    var libraryQuery by remember { mutableStateOf("") }
+    var librarySort by remember { mutableStateOf(0) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -434,7 +436,22 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
-    val visibleTracks = if (showFavoritesOnly) tracks.filter { it.id in favorites } else tracks
+    val filteredTracks = tracks.filter { track ->
+        (!showFavoritesOnly || track.id in favorites) &&
+            (libraryQuery.isBlank() ||
+                track.title.contains(libraryQuery.trim(), ignoreCase = true) ||
+                track.artist.contains(libraryQuery.trim(), ignoreCase = true))
+    }
+    val visibleTracks = when (librarySort) {
+        1 -> filteredTracks.sortedBy { it.artist.lowercase() }
+        2 -> filteredTracks.sortedByDescending { it.duration }
+        else -> filteredTracks.sortedBy { it.title.lowercase() }
+    }
+    val sortLabel = when (librarySort) {
+        1 -> "Artist"
+        2 -> "Longest"
+        else -> "Title"
+    }
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
@@ -662,6 +679,24 @@ private fun DepusicApp(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = libraryQuery,
+                        onValueChange = { libraryQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Search songs or artists") }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            "Sort: $sortLabel  ↻",
+                            color = Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { librarySort = (librarySort + 1) % 3 }.padding(8.dp)
+                        )
+                    }
                     if (!hasPermission) {
                         Text("Allow access to audio files to show music stored on this device.", color = Muted)
                     } else if (visibleTracks.isEmpty()) {
