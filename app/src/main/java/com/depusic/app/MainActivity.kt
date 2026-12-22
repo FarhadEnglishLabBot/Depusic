@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -347,8 +348,7 @@ class MainActivity : ComponentActivity() {
         PlaylistStore(this).save(playlists)
     }
 
-    private fun addTrackToPlaylist(track: LocalTrack, playlistId: String) {
-        val index = playlists.indexOfFirst { it.id == playlistId }
+    private fun addTrackToPlaylist(track: LocalTrack, playlistId: String) {        val index = playlists.indexOfFirst { it.id == playlistId }
         if (index < 0) return
         val playlist = playlists[index]
         if (track.id !in playlist.trackIds) {
@@ -697,8 +697,7 @@ private fun DepusicApp(
                                 if (showFavoritesOnly) "All songs" else "Favorites (${favorites.size})",
                                 color = Gold,
                                 fontSize = 11.sp,
-                                modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)
-                            )
+                                modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)                            )
                             Button(onClick = {
                             if (hasPermission) onScan()
                             else permissionLauncher.launch(
@@ -1016,6 +1015,7 @@ private fun DepusicApp(
 
 @Composable
 private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
         key1 = albumId
@@ -1026,7 +1026,7 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
             withContext(Dispatchers.IO) {
                 try {
                     val artworkUri = Uri.parse("content://media/external/audio/albumart/$albumId")
-                    applicationContext.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                    context.contentResolver.openInputStream(artworkUri)?.use { stream ->
                         BitmapFactory.decodeStream(stream)?.asImageBitmap()
                     }
                 } catch (_: Exception) {
@@ -1048,69 +1048,3 @@ private fun AlbumArtwork(albumId: Long, modifier: Modifier = Modifier) {
                 contentDescription = "Album artwork",
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("♪", color = Gold, fontSize = 24.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FavoriteHeart(
-    isFavorite: Boolean,
-    onClick: () -> Unit,
-    fontSize: androidx.compose.ui.unit.TextUnit,
-    modifier: Modifier = Modifier
-) {
-    val scale = remember { Animatable(1f) }
-    var previousFavorite by remember { mutableStateOf(isFavorite) }
-    val heartColor by animateColorAsState(
-        targetValue = if (isFavorite) Gold else Muted,
-        animationSpec = tween(durationMillis = 180),
-        label = "favoriteHeartColor"
-    )
-
-    LaunchedEffect(isFavorite) {
-        if (previousFavorite != isFavorite) {
-            if (isFavorite) {
-                scale.animateTo(1.28f, animationSpec = tween(durationMillis = 110))
-                scale.animateTo(
-                    1f,
-                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 650f)
-                )
-            } else {
-                scale.animateTo(0.9f, animationSpec = tween(durationMillis = 75))
-                scale.animateTo(
-                    1f,
-                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f)
-                )
-            }
-            previousFavorite = isFavorite
-        }
-    }
-
-    Text(
-        text = if (isFavorite) "♥" else "♡",
-        color = heartColor,
-        fontSize = fontSize,
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(onClick = onClick)
-            .padding(2.dp)
-    )
-}
-
-private fun formatTime(milliseconds: Long): String {
-    if (milliseconds <= 0L) return "0:00"
-    val totalSeconds = milliseconds / 1000L
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return "$minutes:${seconds.toString().padStart(2, '0')}"
-}
