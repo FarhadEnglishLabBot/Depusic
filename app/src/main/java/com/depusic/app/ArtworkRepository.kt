@@ -169,7 +169,7 @@ object ArtworkRepository {
 
     private fun calculateSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
         var sample = 1
-        if (height > reqHeight || width > reqHeight) {
+        if (height > reqHeight || width > reqWidth) {
             var halfHeight = height / 2
             var halfWidth = width / 2
             while (halfHeight / sample >= reqHeight && halfWidth / sample >= reqWidth) {
