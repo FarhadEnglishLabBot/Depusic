@@ -392,7 +392,8 @@ class MainActivity : ComponentActivity() {
                     MediaStore.Audio.Media.ALBUM,
                     folderPathColumn,
                     MediaStore.Audio.Media.ALBUM_ID,
-                    MediaStore.Audio.Media.DURATION
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.MediaColumns.DISPLAY_NAME
                 )
                 val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
                 val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
@@ -406,6 +407,7 @@ class MainActivity : ComponentActivity() {
                         val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
                         val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                         val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                        val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
 
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idCol)
@@ -432,6 +434,26 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
+                fun trackKey(folder: String, fileName: String): String =
+                    (folder.trim('/') + "/" + fileName.substringBeforeLast('.', fileName))
+                        .lowercase().replace('\\', '/')
+                val existingTrackKeys = mutableSetOf<String>()
+                try {
+                    contentResolver.query(collection, arrayOf(
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                        folderPathColumn
+                    ), selection, null, null)?.use { cursor ->
+                        val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val folderIndex = cursor.getColumnIndexOrThrow(folderPathColumn)
+                        while (cursor.moveToNext()) {
+                            existingTrackKeys.add(trackKey(
+                                cursor.getString(folderIndex).orEmpty(),
+                                cursor.getString(nameIndex).orEmpty()
+                            ))
+                        }
+                    }
+                } catch (_: Exception) { }
+                val usedTrackIds = collected.mapTo(mutableSetOf()) { it.id }
                 val roots = selectedFolderUris.mapNotNull { source ->
                     try { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(source)) }
                     catch (_: Exception) { null }
@@ -460,6 +482,8 @@ class MainActivity : ComponentActivity() {
                             if (!isAudio) continue
                             val uri = child.uri
                             if (!existingUris.add(uri.toString())) continue
+                            val canonicalKey = trackKey(path, name)
+                            if (!existingTrackKeys.add(canonicalKey)) continue
                             scannedCount++
                             val metadata = MediaMetadataRetriever()
                             var title = name.substringBeforeLast('.', name)
@@ -480,7 +504,10 @@ class MainActivity : ComponentActivity() {
                             } finally {
                                 try { metadata.release() } catch (_: Exception) {}
                             }
-                            val stableId = -(uri.toString().hashCode().toLong().let { kotlin.math.abs(it) + 1L })
+                            var stableId = -(uri.toString().hashCode().toLong().let { kotlin.math.abs(it) + 1L })
+                            while (!usedTrackIds.add(stableId)) {
+                                stableId = if (stableId == Long.MIN_VALUE) -1L else stableId - 1L
+                            }
                             collected += LocalTrack(
                                 stableId, title, artist, album, path, -1L, duration, uri
                             )
