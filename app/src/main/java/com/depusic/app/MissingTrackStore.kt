@@ -20,6 +20,7 @@ object MissingTrackStore {
     private const val SNAPSHOT = "last_snapshot"
     private const val SOURCE_SIGNATURE = "source_signature"
     private const val MISSING = "missing_items"
+    private const val RESTORED = "restored_items"
 
     internal fun update(context: Context, current: List<LocalTrack>, sourceSignature: String): List<MissingTrack> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -51,6 +52,32 @@ object MissingTrackStore {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return readMissing(prefs.getString(MISSING, "[]").orEmpty())
             .sortedBy { it.title.lowercase() }
+    }
+
+    fun loadRestored(context: Context): List<MissingTrack> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return readMissing(prefs.getString(RESTORED, "[]").orEmpty())
+    }
+
+    fun restore(context: Context, oldUri: Uri, newUri: Uri): List<MissingTrack> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val missing = readMissing(prefs.getString(MISSING, "[]").orEmpty())
+        val target = missing.firstOrNull { it.uri == oldUri } ?: return missing
+        val restored = readMissing(prefs.getString(RESTORED, "[]").orEmpty())
+            .filterNot { it.id == target.id || it.uri == newUri }
+            .toMutableList()
+        restored.add(target.copy(uri = newUri))
+        val snapshot = readSnapshot(prefs.getString(SNAPSHOT, "[]").orEmpty())
+            .filterNot { it.uri == oldUri || it.uri == newUri }
+            .toMutableList()
+        snapshot.add(target.copy(uri = newUri))
+        val remaining = missing.filterNot { it.uri == oldUri }
+        prefs.edit()
+            .putString(RESTORED, writeMissing(restored))
+            .putString(SNAPSHOT, writeMissing(snapshot))
+            .putString(MISSING, writeMissing(remaining))
+            .apply()
+        return remaining
     }
 
     fun remove(context: Context, uri: Uri): List<MissingTrack> {
