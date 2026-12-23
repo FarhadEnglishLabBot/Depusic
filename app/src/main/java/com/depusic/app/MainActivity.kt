@@ -9,6 +9,8 @@ import android.util.LruCache
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaExtractor
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -219,30 +221,211 @@ private fun fingerprintAudioStream(context: Context, track: LocalTrack): String?
     }
 }
 
+private fun decodeAudioEnvelope(
+    context: Context,
+    track: LocalTrack,
+    bins: Int = 96
+): FloatArray? {
+    if (track.duration <= 0L || track.duration > 15L * 60L * 1000L) return null
+    val extractor = MediaExtractor()
+    var decoder: MediaCodec? = null
+    try {
+        extractor.setDataSource(context, track.uri, null)
+        val audioIndex = (0 until extractor.trackCount).firstOrNull { index ->
+            extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: return null
+        val format = extractor.getTrackFormat(audioIndex)
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+        extractor.selectTrack(audioIndex)
+        decoder = MediaCodec.createDecoderByType(mime)
+        decoder.configure(format, null, null, 0)
+        decoder.start()
+
+        val energy = DoubleArray(bins)
+        val samples = LongArray(bins)
+        val info = MediaCodec.BufferInfo()
+        var inputEnded = false
+        var outputEnded = false
+        var totalDecodedSamples = 0L
+        val durationUs = track.duration * 1000L
+
+        while (!outputEnded) {
+            if (!inputEnded) {
+                val inputIndex = decoder.dequeueInputBuffer(10_000)
+                if (inputIndex >= 0) {
+                    val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
+                    inputBuffer.clear()
+                    val sampleSize = extractor.sampleSize
+                    if (sampleSize < 0L) {
+                        decoder.queueInputBuffer(
+                            inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                        )
+                        inputEnded = true
+                    } else {
+                        if (sampleSize > 4L * 1024L * 1024L) return null
+                        val read = extractor.readSampleData(inputBuffer, 0)
+                        if (read < 0) {
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            decoder.queueInputBuffer(
+                                inputIndex, 0, read, extractor.sampleTime, 0
+                            )
+                            extractor.advance()
+                        }
+                    }
+                }
+            }
+
+            val outputIndex = decoder.dequeueOutputBuffer(info, 10_000)
+            if (outputIndex >= 0) {
+                if (info.size > 0) {
+                    val outputFormat = decoder.outputFormat
+                    val channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+                    val sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
+                    val encoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    } else {
+                        android.media.AudioFormat.ENCODING_PCM_16BIT
+                    }
+                    val output = decoder.getOutputBuffer(outputIndex)
+                    if (output != null) {
+                        output.position(info.offset)
+                        output.limit(info.offset + info.size)
+                        val pcm = output.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        val bytesPerSample = when (encoding) {
+                            android.media.AudioFormat.ENCODING_PCM_FLOAT -> 4
+                            android.media.AudioFormat.ENCODING_PCM_16BIT -> 2
+                            else -> 0
+                        }
+                        if (bytesPerSample == 0) {
+                            decoder.releaseOutputBuffer(outputIndex, false)
+                            return null
+                        }
+                        val frameBytes = channels * bytesPerSample
+                        val frameCount = pcm.remaining() / frameBytes
+                        if (frameCount > 0) {
+                            val timeUs = info.presentationTimeUs.coerceAtLeast(0L)
+                            val bin = ((timeUs.toDouble() / durationUs.toDouble()) * bins)
+                                .toInt().coerceIn(0, bins - 1)
+                            var chunkEnergy = 0.0
+                            var sampleValues = 0
+                            repeat(frameCount) {
+                                repeat(channels) {
+                                    val value = when (encoding) {
+                                        android.media.AudioFormat.ENCODING_PCM_FLOAT ->
+                                            pcm.float.coerceIn(-1f, 1f).toDouble()
+                                        else -> pcm.short.toDouble() / 32768.0
+                                    }
+                                    chunkEnergy += value * value
+                                    sampleValues++
+                                }
+                            }
+                            energy[bin] += chunkEnergy
+                            samples[bin] += sampleValues
+                            totalDecodedSamples += sampleValues
+                            if (totalDecodedSamples > 90_000_000L) {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                                return null
+                            }
+                        }
+                    }
+                }
+                val ended = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                decoder.releaseOutputBuffer(outputIndex, false)
+                if (ended) outputEnded = true
+            } else if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER && inputEnded) {
+                // Keep draining until the decoder emits its end-of-stream flag.
+            }
+        }
+
+        if (totalDecodedSamples == 0L) return null
+        val envelope = FloatArray(bins) { index ->
+            if (samples[index] == 0L) 0f
+            else kotlin.math.sqrt(energy[index] / samples[index]).toFloat()
+        }
+        val peak = envelope.maxOrNull() ?: return null
+        if (peak <= 0.0001f) return null
+        return FloatArray(bins) { index -> envelope[index] / peak }
+    } finally {
+        try { decoder?.stop() } catch (_: Exception) {}
+        decoder?.release()
+        extractor.release()
+    }
+}
+
+private fun envelopeSimilarity(first: FloatArray, second: FloatArray): Float {
+    if (first.size != second.size || first.isEmpty()) return 0f
+    var dot = 0.0
+    var firstPower = 0.0
+    var secondPower = 0.0
+    var absoluteDifference = 0.0
+    for (index in first.indices) {
+        dot += first[index] * second[index]
+        firstPower += first[index] * first[index]
+        secondPower += second[index] * second[index]
+        absoluteDifference += kotlin.math.abs(first[index] - second[index])
+    }
+    if (firstPower <= 0.000001 || secondPower <= 0.000001) return 0f
+    val cosine = dot / kotlin.math.sqrt(firstPower * secondPower)
+    val differencePenalty = (absoluteDifference / first.size).coerceIn(0.0, 1.0)
+    return (cosine * (1.0 - differencePenalty * 0.35)).toFloat()
+}
+
+private data class ApproximateAudioScanResult(
+    val groups: List<List<LocalTrack>>,
+    val unreadableCount: Int,
+    val skippedCount: Int
+)
+
+private fun findApproximateAudioMatches(
+    context: Context,
+    candidateGroups: List<List<LocalTrack>>
+): ApproximateAudioScanResult {
+    val tracks = candidateGroups.flatten().distinctBy { it.uri.toString() }
+    val fingerprints = linkedMapOf<LocalTrack, FloatArray>()
+    var unreadable = 0
+    var skipped = 0
+    tracks.forEach { track ->
+        try {
+            val fingerprint = decodeAudioEnvelope(context, track)
+            if (fingerprint == null) skipped++ else fingerprints[track] = fingerprint
+        } catch (_: Exception) {
+            unreadable++
+        }
+    }
+
+    val parent = fingerprints.keys.associateWith { it }.toMutableMap()
+    fun root(track: LocalTrack): LocalTrack {
+        var current = track
+        while (parent[current] != current) current = parent[current] ?: current
+        return current
+    }
+    val entries = fingerprints.entries.toList()
+    for (i in entries.indices) {
+        for (j in i + 1 until entries.size) {
+            val first = entries[i].key
+            val second = entries[j].key
+            val longer = maxOf(first.duration, second.duration).toFloat()
+            val durationDifference = kotlin.math.abs(first.duration - second.duration).toFloat()
+            if (longer <= 0f || durationDifference / longer > 0.015f) continue
+            if (envelopeSimilarity(entries[i].value, entries[j].value) >= 0.985f) {
+                val firstRoot = root(first)
+                val secondRoot = root(second)
+                if (firstRoot != secondRoot) parent[secondRoot] = firstRoot
+            }
+        }
+    }
+    val groups = fingerprints.keys.groupBy { root(it) }.values
+        .filter { it.size > 1 }
+        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+    return ApproximateAudioScanResult(groups, unreadable, skipped)
+}
+
 private fun findMatchingAudioStreams(
     context: Context,
     candidateGroups: List<List<LocalTrack>>
 ): AudioStreamScanResult {
-    val hashes = linkedMapOf<String, MutableList<LocalTrack>>()
-    var unreadableCount = 0
-    var sizeLimitedCount = 0
-    candidateGroups.flatten().distinctBy { it.uri.toString() }.forEach { track ->
-        try {
-            val fingerprint = fingerprintAudioStream(context, track)
-            if (fingerprint == null) {
-                sizeLimitedCount++
-            } else {
-                hashes.getOrPut(fingerprint) { mutableListOf() }.add(track)
-            }
-        } catch (_: Exception) {
-            unreadableCount++
-        }
-    }
-    val groups = hashes.values
-        .filter { it.size > 1 }
-        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
-    return AudioStreamScanResult(groups, unreadableCount, sizeLimitedCount)
-}
 
 class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -1701,6 +1884,49 @@ private fun DepusicApp(
                         )
                         if (audioStreamMessage.isNotBlank()) {
                             Text(audioStreamMessage, color = Muted, fontSize = 11.sp)
+                        }
+                        var isCheckingApproximateAudio by remember { mutableStateOf(false) }
+                        var approximateAudioGroups by remember { mutableStateOf(emptyList<List<LocalTrack>>()) }
+                        var approximateAudioMessage by remember { mutableStateOf("") }
+                        Text(
+                            if (isCheckingApproximateAudio) "Analyzing decoded audio…" else "Find similar audio after re-encoding",
+                            color = if (isCheckingApproximateAudio) Muted else Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable(enabled = !isCheckingApproximateAudio && !isCheckingAudioStreams && !isVerifyingDuplicates) {
+                                isCheckingApproximateAudio = true
+                                approximateAudioGroups = emptyList()
+                                approximateAudioMessage = ""
+                                duplicateScope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        findApproximateAudioMatches(duplicateContext, potentialDuplicateGroups)
+                                    }
+                                    approximateAudioGroups = result.groups
+                                    approximateAudioMessage = buildString {
+                                        append("Approximate matches: ")
+                                        append(result.groups.size)
+                                        append(" groups. ")
+                                        if (result.unreadableCount > 0) append(result.unreadableCount).append(" unreadable. ")
+                                        if (result.skippedCount > 0) append(result.skippedCount).append(" unsupported or over the analysis limit. ")
+                                        if (result.groups.isEmpty()) append("No strong audio-envelope matches found.")
+                                    }
+                                    isCheckingApproximateAudio = false
+                                }
+                            }.padding(vertical = 8.dp)
+                        )
+                        if (approximateAudioMessage.isNotBlank()) {
+                            Text(approximateAudioMessage, color = Muted, fontSize = 11.sp)
+                            Text("This is an approximate loudness-pattern comparison, not proof that recordings are identical. Review every result before taking action.", color = Muted, fontSize = 10.sp)
+                        }
+                        approximateAudioGroups.forEachIndexed { index, group ->
+                            Surface(color = Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text("Possible re-encoded match ${index + 1} · ${group.size} files", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    group.forEach { track ->
+                                        Text(track.title + " · " + track.artist, color = MainText, fontSize = 12.sp)
+                                        Text(track.folder + " · " + formatTime(track.duration), color = Muted, fontSize = 10.sp)
+                                    }
+                                }
+                            }
                         }
                         if (audioStreamDuplicateGroups.isNotEmpty()) {
                             Text("MATCHING AUDIO STREAMS", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
