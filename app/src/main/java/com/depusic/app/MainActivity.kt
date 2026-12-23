@@ -327,12 +327,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val result = mutableListOf<LocalTrack>()
             val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val folderPathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.MediaColumns.RELATIVE_PATH
+            } else {
+                MediaStore.MediaColumns.DATA
+            }
             val projection = arrayOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.ALBUM,
-                MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                folderPathColumn,
                 MediaStore.Audio.Media.ALBUM_ID,
                 MediaStore.Audio.Media.DURATION
             )
@@ -345,7 +350,7 @@ class MainActivity : ComponentActivity() {
                     val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                     val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                    val folderCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                    val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
                     val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                     val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
@@ -356,8 +361,14 @@ class MainActivity : ComponentActivity() {
                             ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
                         val album = cursor.getString(albumCol)
                             ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
-                        val folder = cursor.getString(folderCol)
-                            ?.takeUnless { it.isBlank() } ?: "Unknown folder"
+                        val rawFolder = cursor.getString(folderCol).orEmpty()
+                        val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            rawFolder.trim('/')
+                        } else {
+                            rawFolder.substringBeforeLast('/')
+                                .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                .trim('/')
+                        }.ifBlank { "Unknown folder" }
                         val albumId = cursor.getLong(albumIdCol)
                         val duration = cursor.getLong(durationCol)
                         val uri = Uri.withAppendedPath(collection, id.toString())
@@ -573,6 +584,7 @@ private fun DepusicApp(
     var artistViewMode by remember { mutableStateOf(0) }
     var libraryCategory by remember { mutableStateOf("Songs") }
     var selectedLibraryGroup by remember { mutableStateOf<String?>(null) }
+    var selectedFolderPath by remember { mutableStateOf("") }
     var selectedArtistAlbum by remember { mutableStateOf<String?>(null) }
     var artworkAlbum by remember { mutableStateOf<LocalTrack?>(null) }
 
@@ -615,6 +627,21 @@ private fun DepusicApp(
         else -> emptyMap()
     }
     val selectedGroupTracks = selectedLibraryGroup?.let { libraryGroups[it].orEmpty() }.orEmpty()
+    val folderPrefix = if (selectedFolderPath.isBlank()) "" else "$selectedFolderPath/"
+    val childFolders = if (libraryCategory == "Folders") {
+        visibleTracks.mapNotNull { track ->
+            val path = track.folder.trim('/')
+            if (!path.startsWith(folderPrefix, ignoreCase = true)) null
+            else {
+                val remainder = path.substring(folderPrefix.length)
+                remainder.substringBefore('/').takeIf { remainder.contains('/') && it.isNotBlank() }
+                    ?.let { folderPrefix + it }
+            }
+        }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+    } else emptyList()
+    val directFolderTracks = if (libraryCategory == "Folders") {
+        visibleTracks.filter { it.folder.trim('/').equals(selectedFolderPath.trim('/'), ignoreCase = true) }
+    } else emptyList()
     val artistAlbumGroups = if (libraryCategory == "Artists" && selectedLibraryGroup != null) {
         selectedGroupTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
     } else emptyMap()
@@ -959,6 +986,7 @@ private fun DepusicApp(
                                     modifier = Modifier.clickable {
                                         libraryCategory = category
                                         selectedLibraryGroup = null
+                                        selectedFolderPath = ""
                                         selectedArtistAlbum = null
                                     }.padding(vertical = 8.dp)
                                 )
@@ -981,7 +1009,18 @@ private fun DepusicApp(
                             )
                         }
                     }
-                    if (selectedLibraryGroup != null) {
+                    if (libraryCategory == "Folders" && selectedFolderPath.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("‹  Folders", color = Gold, fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    selectedFolderPath = selectedFolderPath.substringBeforeLast('/', "")
+                                }.padding(vertical = 8.dp))
+                            Text("  /  ${selectedFolderPath.substringAfterLast('/')}", color = Muted, fontSize = 12.sp)
+                        }
+                    } else if (selectedLibraryGroup != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -1048,6 +1087,63 @@ private fun DepusicApp(
                             else "No music files found. Add audio files to your device and scan again.",
                             color = Muted
                         )
+                    } else if (libraryCategory == "Folders") {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (childFolders.isEmpty() && directFolderTracks.isEmpty()) {
+                                Text("No subfolders or tracks in this folder.", color = Muted, fontSize = 12.sp)
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(childFolders, key = { _, path -> path }) { _, path ->
+                                        val folderName = path.substringAfterLast('/')
+                                        val count = visibleTracks.count { it.folder.trim('/').startsWith("$path/", ignoreCase = true) }
+                                        Surface(
+                                            color = Panel,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth().clickable { selectedFolderPath = path }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(15.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("▰", color = Gold, fontSize = 22.sp)
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(folderName, color = MainText, fontWeight = FontWeight.Medium)
+                                                    Text("$count tracks in this folder and its subfolders", color = Muted, fontSize = 11.sp)
+                                                }
+                                                Text("›", color = Gold, fontSize = 22.sp)
+                                            }
+                                        }
+                                    }
+                                    itemsIndexed(directFolderTracks, key = { _, track -> track.id }) { _, track ->
+                                        Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.padding(start = 14.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f).clickable { onPlay(track) }.padding(vertical = 6.dp)) {
+                                                    Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                    Text(track.artist + " · " + track.album, color = Muted, fontSize = 11.sp)
+                                                }
+                                                FavoriteHeart(
+                                                    isFavorite = track.id in favorites,
+                                                    onClick = { onToggleFavorite(track.id) },
+                                                    fontSize = 18.sp,
+                                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                                )
+                                                Text("+ Queue", color = Gold, fontSize = 11.sp,
+                                                    modifier = Modifier.clickable { onAddToQueue(track) }.padding(6.dp))
+                                                Text("Details", color = Muted, fontSize = 10.sp,
+                                                    modifier = Modifier.clickable { trackDetails = track }.padding(6.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else if (libraryCategory != "Songs" && selectedLibraryGroup == null) {
                         if (libraryCategory == "Artists" && artistViewMode == 1) {
                             LazyColumn(
