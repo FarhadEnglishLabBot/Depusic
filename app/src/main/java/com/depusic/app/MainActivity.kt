@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -476,7 +477,7 @@ class MainActivity : ComponentActivity() {
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
                 fun trackKey(folder: String, fileName: String): String =
-                    (folder.trim('/') + "/" + fileName.substringBeforeLast('.', fileName))
+                    (folder.trim('/') + "/" + fileName.trim('/'))
                         .lowercase().replace('\\', '/')
                 val existingTrackKeys = mutableSetOf<String>()
                 try {
@@ -496,14 +497,34 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) { }
                 val usedTrackIds = collected.mapTo(mutableSetOf()) { it.id }
                 val roots = selectedFolderUris.mapNotNull { source ->
-                    try { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(source)) }
-                    catch (_: Exception) { null }
+                    try {
+                        val treeUri = Uri.parse(source)
+                        val root = DocumentFile.fromTreeUri(this@MainActivity, treeUri)
+                            ?: return@mapNotNull null
+                        val documentId = try {
+                            Uri.decode(DocumentsContract.getTreeDocumentId(treeUri))
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        val relativeRoot = when {
+                            documentId.startsWith("raw:", ignoreCase = true) -> {
+                                documentId.removePrefix("raw:")
+                                    .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                    .trim('/')
+                            }
+                            ':' in documentId -> documentId.substringAfter(':').trim('/')
+                            else -> ""
+                        }
+                        val rootPath = relativeRoot.ifBlank {
+                            root.name?.takeIf { it.isNotBlank() } ?: "Selected folder"
+                        }
+                        root to rootPath
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
                 val stack = ArrayDeque<Pair<DocumentFile, String>>()
-                roots.forEach { root ->
-                    val rootName = root.name?.takeIf { it.isNotBlank() } ?: "Selected folder"
-                    stack.add(root to rootName)
-                }
+                roots.forEach { (root, rootPath) -> stack.add(root to rootPath) }
                 var scannedCount = 0
                 var visitedEntries = 0
                 while (stack.isNotEmpty() && scannedCount < 5000 && visitedEntries < 10000) {
