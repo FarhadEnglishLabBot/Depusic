@@ -1519,13 +1519,32 @@ private fun DepusicApp(
                                             )
                                             group.forEach { track ->
                                                 Spacer(Modifier.height(7.dp))
-                                                Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
-                                                Text(
-                                                    track.artist + " · " + track.album + " · " + formatTime(track.duration),
-                                                    color = Muted,
-                                                    fontSize = 11.sp
-                                                )
-                                                Text(track.folder, color = Muted, fontSize = 10.sp, maxLines = 2)
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                        Text(
+                                                            track.artist + " · " + track.album + " · " + formatTime(track.duration),
+                                                            color = Muted,
+                                                            fontSize = 11.sp
+                                                        )
+                                                        Text(track.folder, color = Muted, fontSize = 10.sp, maxLines = 2)
+                                                    }
+                                                    Text(
+                                                        "Play",
+                                                        color = Gold,
+                                                        fontSize = 11.sp,
+                                                        modifier = Modifier.clickable { onPlay(track) }.padding(6.dp)
+                                                    )
+                                                    Text(
+                                                        "Details",
+                                                        color = Muted,
+                                                        fontSize = 10.sp,
+                                                        modifier = Modifier.clickable { trackDetails = track }.padding(6.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
