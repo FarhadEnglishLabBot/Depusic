@@ -595,7 +595,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (folderScanFailed) return@withContext null
+                // Never publish a partial folder scan: doing so could falsely mark unvisited tracks as missing.
+                if (folderScanFailed || scannedCount >= 5000 || visitedEntries >= 10000 || stack.isNotEmpty()) {
+                    return@withContext null
+                }
                 if (!mediaStoreScanSucceeded && roots.isEmpty()) return@withContext null
                 collected.sortedBy { it.title.lowercase() }
             }
@@ -724,7 +727,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleFavorite(trackId: Long) {
-        if (trackId < 0L) return
         if (trackId in favorites) favorites.remove(trackId)
         else favorites.add(trackId)
         FavoritesStore(this).save(favorites)
