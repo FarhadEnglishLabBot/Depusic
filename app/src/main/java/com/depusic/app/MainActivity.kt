@@ -634,7 +634,7 @@ private fun DepusicApp(
             if (!path.startsWith(folderPrefix, ignoreCase = true)) null
             else {
                 val remainder = path.substring(folderPrefix.length)
-                remainder.substringBefore('/').takeIf { remainder.contains('/') && it.isNotBlank() }
+                remainder.substringBefore('/').takeIf { it.isNotBlank() }
                     ?.let { folderPrefix + it }
             }
         }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
@@ -1098,7 +1098,11 @@ private fun DepusicApp(
                                 ) {
                                     itemsIndexed(childFolders, key = { _, path -> path }) { _, path ->
                                         val folderName = path.substringAfterLast('/')
-                                        val count = visibleTracks.count { it.folder.trim('/').startsWith("$path/", ignoreCase = true) }
+                                        val count = visibleTracks.count {
+                                            val trackPath = it.folder.trim('/')
+                                            trackPath.equals(path, ignoreCase = true) ||
+                                                trackPath.startsWith("$path/", ignoreCase = true)
+                                        }
                                         Surface(
                                             color = Panel,
                                             shape = RoundedCornerShape(14.dp),
