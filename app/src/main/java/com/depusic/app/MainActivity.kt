@@ -426,6 +426,27 @@ private fun findMatchingAudioStreams(
     context: Context,
     candidateGroups: List<List<LocalTrack>>
 ): AudioStreamScanResult {
+    val hashes = linkedMapOf<String, MutableList<LocalTrack>>()
+    var unreadableCount = 0
+    var sizeLimitedCount = 0
+    candidateGroups.flatten().distinctBy { it.uri.toString() }.forEach { track ->
+        try {
+            val fingerprint = fingerprintAudioStream(context, track)
+            if (fingerprint == null) {
+                sizeLimitedCount++
+            } else {
+                hashes.getOrPut(fingerprint) { mutableListOf() }.add(track)
+            }
+        } catch (_: Exception) {
+            unreadableCount++
+        }
+    }
+    val groups = hashes.values
+        .filter { it.size > 1 }
+        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+    return AudioStreamScanResult(groups, unreadableCount, sizeLimitedCount)
+}
+
 
 class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
