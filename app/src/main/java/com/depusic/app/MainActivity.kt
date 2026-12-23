@@ -375,6 +375,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadLocalTracks() {
+        val selectedFolderUris = folderSources.toList()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val collected = mutableListOf<LocalTrack>()
@@ -431,7 +432,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
-                val roots = folderSources.toList().mapNotNull { source ->
+                val roots = selectedFolderUris.mapNotNull { source ->
                     try { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(source)) }
                     catch (_: Exception) { null }
                 }
@@ -441,11 +442,13 @@ class MainActivity : ComponentActivity() {
                     stack.add(root to rootName)
                 }
                 var scannedCount = 0
-                while (stack.isNotEmpty() && scannedCount < 5000) {
+                var visitedEntries = 0
+                while (stack.isNotEmpty() && scannedCount < 5000 && visitedEntries < 10000) {
                     val (directory, path) = stack.removeLast()
                     val children = try { directory.listFiles() } catch (_: Exception) { emptyArray() }
                     for (child in children) {
-                        if (scannedCount >= 5000) break
+                        visitedEntries++
+                        if (scannedCount >= 5000 || visitedEntries >= 10000) break
                         if (child.isDirectory) {
                             stack.add(child to "$path/${child.name ?: "Folder"}")
                         } else if (child.isFile) {
