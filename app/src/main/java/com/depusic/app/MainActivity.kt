@@ -1127,6 +1127,7 @@ private fun DepusicApp(
                         }
                     }
                     if (folderSources.isNotEmpty()) {
+                        val folderContext = LocalContext.current
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1136,7 +1137,7 @@ private fun DepusicApp(
                                 val isUnavailable = source in unavailableFolderSources
                                 val folderLabel = try {
                                     DocumentFile.fromTreeUri(
-                                        LocalContext.current,
+                                        folderContext,
                                         Uri.parse(source)
                                     )?.name ?: "Selected folder"
                                 } catch (_: Exception) {
