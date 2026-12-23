@@ -632,10 +632,11 @@ class MainActivity : ComponentActivity() {
                 if (folderScanFailed || scannedCount >= 5000 || visitedEntries >= 10000 || stack.isNotEmpty()) {
                     return@withContext null
                 }
-                if (!mediaStoreScanSucceeded && roots.isEmpty()) return@withContext null
-
                 // Re-add explicitly relinked files using their original IDs so playlists and favorites remain connected.
                 val restoredItems = MissingTrackStore.loadRestored(this@MainActivity)
+                if (!mediaStoreScanSucceeded && roots.isEmpty() && restoredItems.isEmpty()) {
+                    return@withContext null
+                }
                 restoredItems.forEach { restored ->
                     if (collected.any { it.id == restored.id && it.uri != restored.uri }) return@forEach
                     val readable = try {
