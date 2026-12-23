@@ -98,6 +98,37 @@ internal data class LocalTrack(
     val uri: Uri
 )
 
+private fun detectPotentialDuplicateGroups(tracks: List<LocalTrack>): List<List<LocalTrack>> {
+    fun normalize(value: String): String =
+        value.trim().lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+    val candidates = tracks.filter { track ->
+        val title = normalize(track.title)
+        val artist = normalize(track.artist)
+        title.isNotBlank() && artist.isNotBlank() &&
+            title !in setOf("unknowntitle", "unknown") &&
+            artist !in setOf("unknownartist", "unknown") &&
+            track.duration > 0L
+    }
+
+    return candidates
+        .groupBy { normalize(it.title) to normalize(it.artist) }
+        .values
+        .flatMap { sameSong ->
+            val clusters = mutableListOf<MutableList<LocalTrack>>()
+            sameSong.sortedBy { it.duration }.forEach { track ->
+                val current = clusters.lastOrNull()
+                if (current == null || track.duration - current.first().duration > 2500L) {
+                    clusters.add(mutableListOf(track))
+                } else {
+                    current.add(track)
+                }
+            }
+            clusters.filter { it.size > 1 }
+        }
+        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+}
+
 class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -895,6 +926,7 @@ private fun DepusicApp(
     var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var showMissingFiles by remember { mutableStateOf(false) }
+    var showPotentialDuplicates by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
     var artistViewMode by remember { mutableStateOf(0) }
@@ -918,6 +950,9 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
+    val potentialDuplicateGroups = remember(tracks.toList()) {
+        detectPotentialDuplicateGroups(tracks)
+    }
     val filteredTracks = tracks.filter { track ->
         (!showFavoritesOnly || track.id in favorites) &&
             (libraryQuery.isBlank() ||
@@ -1293,17 +1328,37 @@ private fun DepusicApp(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (showMissingFiles) "‹ Back to library" else "Missing files (" + missingTracks.size + ")",
+                            if (showMissingFiles || showPotentialDuplicates) "‹ Back to library"
+                            else "Missing files (" + missingTracks.size + ")",
                             color = Gold,
                             fontSize = 12.sp,
                             modifier = Modifier.clickable {
-                                showMissingFiles = !showMissingFiles
-                                if (showMissingFiles) showFavoritesOnly = false
+                                if (showMissingFiles || showPotentialDuplicates) {
+                                    showMissingFiles = false
+                                    showPotentialDuplicates = false
+                                } else {
+                                    showMissingFiles = true
+                                    showPotentialDuplicates = false
+                                    showFavoritesOnly = false
+                                }
                             }.padding(vertical = 7.dp)
                         )
+                        if (!showMissingFiles && !showPotentialDuplicates) {
+                            Text(
+                                "Potential duplicates (" + potentialDuplicateGroups.size + ")",
+                                color = Gold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    showPotentialDuplicates = true
+                                    showMissingFiles = false
+                                    showFavoritesOnly = false
+                                }.padding(vertical = 7.dp)
+                            )
+                        }
                     }
                     if (folderSources.isNotEmpty() && !showMissingFiles) {
                         val folderContext = LocalContext.current
@@ -1433,7 +1488,51 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (showMissingFiles) {
+                    if (showPotentialDuplicates) {
+                        Text(
+                            "These are possible matches based on normalized song title, artist and a duration difference of up to 2.5 seconds. Different recordings can still match, so review them carefully. No files, favorites or playlist entries are changed here.",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+                        if (potentialDuplicateGroups.isEmpty()) {
+                            Text("No potential duplicate groups found.", color = Muted, fontSize = 13.sp)
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(
+                                    potentialDuplicateGroups,
+                                    key = { index, group -> group.firstOrNull()?.id ?: index.toLong() }
+                                ) { index, group ->
+                                    Surface(
+                                        color = Panel,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(13.dp)) {
+                                            Text(
+                                                "Possible match ${index + 1} · ${group.size} files",
+                                                color = Gold,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp
+                                            )
+                                            group.forEach { track ->
+                                                Spacer(Modifier.height(7.dp))
+                                                Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                Text(
+                                                    track.artist + " · " + track.album + " · " + formatTime(track.duration),
+                                                    color = Muted,
+                                                    fontSize = 11.sp
+                                                )
+                                                Text(track.folder, color = Muted, fontSize = 10.sp, maxLines = 2)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (showMissingFiles) {
                         if (missingRestoreMessage.isNotBlank()) {
                             Text(missingRestoreMessage, color = Gold, fontSize = 11.sp)
                         }
@@ -1488,7 +1587,7 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (!showMissingFiles && selectedLibraryGroup != null && libraryCategory == "Artists") {
+                    if (!showMissingFiles && !showPotentialDuplicates && selectedLibraryGroup != null && libraryCategory == "Artists") {
                         ArtistProfileCard(artistName = selectedLibraryGroup.orEmpty())
                         val artistTracks = selectedGroupTracks
                         val albumCount = artistAlbumGroups.size
@@ -1534,15 +1633,15 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (!showMissingFiles && !hasPermission && folderSources.isEmpty()) {
+                    if (!showMissingFiles && !showPotentialDuplicates && !hasPermission && folderSources.isEmpty()) {
                         Text("Allow audio access or select a folder to add music to Depusic.", color = Muted)
-                    } else if (!showMissingFiles && visibleTracks.isEmpty()) {
+                    } else if (!showMissingFiles && !showPotentialDuplicates && visibleTracks.isEmpty()) {
                         Text(
                             if (showFavoritesOnly) "No favorites yet. Tap the heart beside a song to save it here."
                             else "No music files found. Add audio files to your device and scan again.",
                             color = Muted
                         )
-                    } else if (!showMissingFiles && libraryCategory == "Folders") {
+                    } else if (!showMissingFiles && !showPotentialDuplicates && libraryCategory == "Folders") {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (childFolders.isEmpty() && directFolderTracks.isEmpty()) {
                                 Text("No subfolders or tracks in this folder.", color = Muted, fontSize = 12.sp)
@@ -1603,7 +1702,7 @@ private fun DepusicApp(
                                 }
                             }
                         }
-                    } else if (!showMissingFiles && libraryCategory != "Songs" && selectedLibraryGroup == null) {
+                    } else if (!showMissingFiles && !showPotentialDuplicates && libraryCategory != "Songs" && selectedLibraryGroup == null) {
                         if (libraryCategory == "Artists" && artistViewMode == 1) {
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
@@ -1675,7 +1774,7 @@ private fun DepusicApp(
                             }
                         }
                         }
-                    } else if (!showMissingFiles) {
+                    } else if (!showMissingFiles && !showPotentialDuplicates) {
                         val tracksToShow = if (libraryCategory == "Songs") visibleTracks else if (libraryCategory == "Artists") artistTracksToShow else selectedGroupTracks
                         if (tracksToShow.isEmpty()) {
                             Text("No tracks in this section.", color = Muted)
