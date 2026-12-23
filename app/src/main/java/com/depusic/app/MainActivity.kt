@@ -87,7 +87,7 @@ private val Gold = Color(0xFFE1C58B)
 private val MainText = Color(0xFFEEEAE1)
 private val Muted = Color(0xFF969388)
 
-private data class LocalTrack(
+internal data class LocalTrack(
     val id: Long,
     val title: String,
     val artist: String,
