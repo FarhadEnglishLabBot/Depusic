@@ -3,6 +3,8 @@ package com.depusic.app
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.provider.OpenableColumns
 import android.util.LruCache
 import android.content.ComponentName
 import android.content.pm.PackageManager
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -98,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
+    private val folderSources = mutableStateListOf<String>()
     private val queue = mutableStateListOf<LocalTrack>()
     private val playlists = mutableStateListOf<SavedPlaylist>()
     private val favorites = mutableStateListOf<Long>()
@@ -113,6 +117,29 @@ class MainActivity : ComponentActivity() {
     private val artworkSearchMessage = mutableStateOf("")
     private val artworkRevision = mutableStateOf(0)
     private var pendingGalleryExport: Triple<Long, String, String>? = null
+
+    private val folderPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                val saved = getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+                    .getStringSet("uris", emptySet()).orEmpty().toMutableSet()
+                saved.add(uri.toString())
+                getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+                    .edit().putStringSet("uris", saved).apply()
+                folderSources.clear()
+                folderSources.addAll(saved.sorted())
+                loadLocalTracks()
+            } catch (_: SecurityException) {
+                // The selected provider did not grant persistent read access.
+            }
+        }
+    }
 
     private val galleryPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -156,11 +183,16 @@ class MainActivity : ComponentActivity() {
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) loadLocalTracks()
+        folderSources.addAll(getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+            .getStringSet("uris", emptySet()).orEmpty().sorted())
+        if (granted || folderSources.isNotEmpty()) loadLocalTracks()
 
         setContent {
             DepusicApp(
                 tracks = tracks,
+                folderSources = folderSources,
+                onSelectFolder = { folderPickerLauncher.launch(null) },
+                onRemoveFolder = { uriString -> removeFolderSource(uriString) },
                 queue = queue,
                 playlists = playlists,
                 favorites = favorites,
@@ -323,62 +355,137 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun removeFolderSource(uriString: String) {
+        val uri = Uri.parse(uriString)
+        try {
+            contentResolver.releasePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+        }
+        val saved = getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+            .getStringSet("uris", emptySet()).orEmpty().toMutableSet()
+        saved.remove(uriString)
+        getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+            .edit().putStringSet("uris", saved).apply()
+        folderSources.clear()
+        folderSources.addAll(saved.sorted())
+        loadLocalTracks()
+    }
+
     private fun loadLocalTracks() {
         lifecycleScope.launch {
-            val result = mutableListOf<LocalTrack>()
-            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val folderPathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.MediaColumns.RELATIVE_PATH
-            } else {
-                MediaStore.MediaColumns.DATA
-            }
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                folderPathColumn,
-                MediaStore.Audio.Media.ALBUM_ID,
-                MediaStore.Audio.Media.DURATION
-            )
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
-            val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
+            val result = withContext(Dispatchers.IO) {
+                val collected = mutableListOf<LocalTrack>()
+                val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                val folderPathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.MediaColumns.RELATIVE_PATH
+                } else {
+                    MediaStore.MediaColumns.DATA
+                }
+                val projection = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    folderPathColumn,
+                    MediaStore.Audio.Media.ALBUM_ID,
+                    MediaStore.Audio.Media.DURATION
+                )
+                val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+                val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
-            try {
-                contentResolver.query(collection, projection, selection, null, sort)?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                    val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
-                    val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-                    val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                try {
+                    contentResolver.query(collection, projection, selection, null, sort)?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                        val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                        val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                        val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                        val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
+                        val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                        val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
 
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val title = cursor.getString(titleCol) ?: "Unknown title"
-                        val artist = cursor.getString(artistCol)
-                            ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
-                        val album = cursor.getString(albumCol)
-                            ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
-                        val rawFolder = cursor.getString(folderCol).orEmpty()
-                        val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            rawFolder.trim('/')
-                        } else {
-                            rawFolder.substringBeforeLast('/')
-                                .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
-                                .trim('/')
-                        }.ifBlank { "Unknown folder" }
-                        val albumId = cursor.getLong(albumIdCol)
-                        val duration = cursor.getLong(durationCol)
-                        val uri = Uri.withAppendedPath(collection, id.toString())
-                        result += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idCol)
+                            val title = cursor.getString(titleCol) ?: "Unknown title"
+                            val artist = cursor.getString(artistCol)
+                                ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
+                            val album = cursor.getString(albumCol)
+                                ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
+                            val rawFolder = cursor.getString(folderCol).orEmpty()
+                            val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                rawFolder.trim('/')
+                            } else {
+                                rawFolder.substringBeforeLast('/')
+                                    .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                    .trim('/')
+                            }.ifBlank { "Unknown folder" }
+                            val albumId = cursor.getLong(albumIdCol)
+                            val duration = cursor.getLong(durationCol)
+                            val uri = Uri.withAppendedPath(collection, id.toString())
+                            collected += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
+                        }
+                    }
+                } catch (_: SecurityException) {
+                }
+
+                val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
+                val roots = folderSources.toList().mapNotNull { source ->
+                    try { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(source)) }
+                    catch (_: Exception) { null }
+                }
+                val stack = ArrayDeque<Pair<DocumentFile, String>>()
+                roots.forEach { root ->
+                    val rootName = root.name?.takeIf { it.isNotBlank() } ?: "Selected folder"
+                    stack.add(root to rootName)
+                }
+                var scannedCount = 0
+                while (stack.isNotEmpty() && scannedCount < 5000) {
+                    val (directory, path) = stack.removeLast()
+                    val children = try { directory.listFiles() } catch (_: Exception) { emptyArray() }
+                    for (child in children) {
+                        if (scannedCount >= 5000) break
+                        if (child.isDirectory) {
+                            stack.add(child to "$path/${child.name ?: "Folder"}")
+                        } else if (child.isFile) {
+                            val mime = child.type.orEmpty()
+                            val name = child.name.orEmpty()
+                            val isAudio = mime.startsWith("audio/") ||
+                                name.substringAfterLast('.', "").lowercase() in
+                                setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff")
+                            if (!isAudio) continue
+                            val uri = child.uri
+                            if (!existingUris.add(uri.toString())) continue
+                            scannedCount++
+                            val metadata = MediaMetadataRetriever()
+                            var title = name.substringBeforeLast('.', name)
+                            var artist = "Unknown artist"
+                            var album = "Unknown album"
+                            var duration = 0L
+                            try {
+                                metadata.setDataSource(this@MainActivity, uri)
+                                title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                    ?.takeIf { it.isNotBlank() } ?: title
+                                artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                    ?.takeIf { it.isNotBlank() } ?: artist
+                                album = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                                    ?.takeIf { it.isNotBlank() } ?: album
+                                duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                    ?.toLongOrNull() ?: 0L
+                            } catch (_: Exception) {
+                            } finally {
+                                try { metadata.release() } catch (_: Exception) {}
+                            }
+                            val stableId = -(uri.toString().hashCode().toLong().let { kotlin.math.abs(it) + 1L })
+                            collected += LocalTrack(
+                                stableId, title, artist, album, path, -1L, duration, uri
+                            )
+                        }
                     }
                 }
-            } catch (_: SecurityException) {
-                // Permission may have been revoked while scanning.
+                collected.sortedBy { it.title.lowercase() }
             }
-
             tracks.clear()
             tracks.addAll(result)
         }
@@ -563,6 +670,9 @@ private fun DepusicApp(
     artworkSearchLoading: Boolean,
     artworkSearchMessage: String,
     artworkRevision: Int,
+    folderSources: List<String>,
+    onSelectFolder: () -> Unit,
+    onRemoveFolder: (String) -> Unit,
     onSearchArtwork: (String, String) -> Unit,
     onUseOnlineArtwork: (Long, String) -> Unit,
     onSaveLocalArtwork: (Long, Uri) -> Unit,
