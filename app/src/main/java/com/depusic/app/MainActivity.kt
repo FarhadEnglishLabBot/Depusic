@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
     private val folderSources = mutableStateListOf<String>()
+    private val unavailableFolderSources = mutableStateListOf<String>()
     private val queue = mutableStateListOf<LocalTrack>()
     private val playlists = mutableStateListOf<SavedPlaylist>()
     private val favorites = mutableStateListOf<Long>()
@@ -129,14 +130,23 @@ class MainActivity : ComponentActivity() {
                 )
                 val saved = getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
                     .getStringSet("uris", emptySet()).orEmpty().toMutableSet()
-                saved.add(uri.toString())
+                val uriString = uri.toString()
+                val alreadySelected = uriString in saved
+                val persistedReadGrant = contentResolver.persistedUriPermissions.any {
+                    it.uri == uri && it.isReadPermission
+                }
+                if (!persistedReadGrant) {
+                    return@registerForActivityResult
+                }
+                if (!alreadySelected) saved.add(uriString)
                 getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
                     .edit().putStringSet("uris", saved).apply()
                 folderSources.clear()
                 folderSources.addAll(saved.sorted())
+                unavailableFolderSources.remove(uriString)
                 loadLocalTracks()
             } catch (_: SecurityException) {
-                // The selected provider did not grant persistent read access.
+                // Do not save a folder unless Android grants persistent read access.
             }
         }
     }
@@ -183,14 +193,20 @@ class MainActivity : ComponentActivity() {
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
             PackageManager.PERMISSION_GRANTED
-        folderSources.addAll(getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
-            .getStringSet("uris", emptySet()).orEmpty().sorted())
-        if (granted || folderSources.isNotEmpty()) loadLocalTracks()
+        val savedFolderUris = getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
+            .getStringSet("uris", emptySet()).orEmpty().toSet()
+        val persistedReadUris = contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission }
+            .mapTo(mutableSetOf()) { it.uri.toString() }
+        folderSources.addAll(savedFolderUris.sorted())
+        unavailableFolderSources.addAll(savedFolderUris.filter { it !in persistedReadUris }.sorted())
+        if (granted || folderSources.any { it !in unavailableFolderSources }) loadLocalTracks()
 
         setContent {
             DepusicApp(
                 tracks = tracks,
                 folderSources = folderSources,
+                unavailableFolderSources = unavailableFolderSources,
                 onSelectFolder = { folderPickerLauncher.launch(null) },
                 onRemoveFolder = { uriString -> removeFolderSource(uriString) },
                 queue = queue,
@@ -357,13 +373,19 @@ class MainActivity : ComponentActivity() {
 
     private fun removeFolderSource(uriString: String) {
         val uri = Uri.parse(uriString)
-        try {
-            contentResolver.releasePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: SecurityException) {
+        val hasPersistedReadGrant = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
         }
+        if (hasPersistedReadGrant) {
+            try {
+                contentResolver.releasePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+        }
+        unavailableFolderSources.remove(uriString)
         val saved = getSharedPreferences("DepusicFolderSources", MODE_PRIVATE)
             .getStringSet("uris", emptySet()).orEmpty().toMutableSet()
         saved.remove(uriString)
@@ -701,6 +723,7 @@ private fun DepusicApp(
     artworkSearchMessage: String,
     artworkRevision: Int,
     folderSources: List<String>,
+    unavailableFolderSources: List<String>,
     onSelectFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
     onSearchArtwork: (String, String) -> Unit,
@@ -1110,10 +1133,15 @@ private fun DepusicApp(
                         ) {
                             Text("SELECTED FOLDERS", color = Gold, fontSize = 10.sp, letterSpacing = 1.1.sp)
                             folderSources.forEach { source ->
-                                val folderLabel = DocumentFile.fromTreeUri(
-                                    LocalContext.current,
-                                    Uri.parse(source)
-                                )?.name ?: "Selected folder"
+                                val isUnavailable = source in unavailableFolderSources
+                                val folderLabel = try {
+                                    DocumentFile.fromTreeUri(
+                                        LocalContext.current,
+                                        Uri.parse(source)
+                                    )?.name ?: "Selected folder"
+                                } catch (_: Exception) {
+                                    "Selected folder"
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1121,11 +1149,19 @@ private fun DepusicApp(
                                     Text("▰", color = Gold, fontSize = 14.sp)
                                     Text(
                                         folderLabel,
-                                        color = MainText,
+                                        color = if (isUnavailable) Color(0xFFE0A36A) else MainText,
                                         fontSize = 12.sp,
                                         modifier = Modifier.weight(1f).padding(start = 8.dp),
                                         maxLines = 1
                                     )
+                                    if (isUnavailable) {
+                                        Text(
+                                            "Access lost — select again",
+                                            color = Color(0xFFE0A36A),
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(end = 4.dp)
+                                        )
+                                    }
                                     Text(
                                         "Remove",
                                         color = Muted,
