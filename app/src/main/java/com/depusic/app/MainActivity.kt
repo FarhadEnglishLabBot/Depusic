@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
     private var pendingGalleryExport: Triple<Long, String, String>? = null
     private var pendingMissingRestoreUri: Uri? = null
     private val missingRestoreMessage = mutableStateOf("")
+    private val playlistPlaybackNotice = mutableStateOf("")
     private var lastLibraryScanAt = 0L
 
     private val folderPickerLauncher = registerForActivityResult(
@@ -247,6 +248,8 @@ class MainActivity : ComponentActivity() {
                     missingFilePickerLauncher.launch(arrayOf("audio/*"))
                 },
                 missingRestoreMessage = missingRestoreMessage.value,
+                playlistPlaybackNotice = playlistPlaybackNotice.value,
+                onDismissPlaylistNotice = { playlistPlaybackNotice.value = "" },
                 folderSources = folderSources,
                 unavailableFolderSources = unavailableFolderSources,
                 onSelectFolder = { folderPickerLauncher.launch(null) },
@@ -775,7 +778,16 @@ class MainActivity : ComponentActivity() {
     private fun playPlaylist(playlist: SavedPlaylist) {
         val controller = mediaController ?: return
         val selected = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
-        if (selected.isEmpty()) return
+        val unavailableCount = playlist.trackIds.size - selected.size
+        if (selected.isEmpty()) {
+            playlistPlaybackNotice.value = "None of the tracks in “${playlist.name}” are currently available. Restore missing files or rescan your music folders."
+            return
+        }
+        if (unavailableCount > 0) {
+            playlistPlaybackNotice.value = "${selected.size} tracks will play. $unavailableCount saved playlist entries are currently unavailable; they have not been removed."
+        } else {
+            playlistPlaybackNotice.value = ""
+        }
         queue.clear()
         queue.addAll(selected)
         controller.setMediaItems(selected.map { mediaItem(it) }, 0, 0L)
@@ -828,6 +840,8 @@ private fun DepusicApp(
     onRemoveMissingTrack: (Uri) -> Unit,
     onRestoreMissingTrack: (Uri) -> Unit,
     missingRestoreMessage: String,
+    playlistPlaybackNotice: String,
+    onDismissPlaylistNotice: () -> Unit,
     queue: List<LocalTrack>,
     playlists: List<SavedPlaylist>,
     favorites: List<Long>,
@@ -1080,6 +1094,17 @@ private fun DepusicApp(
                         },
                         dismissButton = {
                             TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") }
+                        },
+                        containerColor = Panel
+                    )
+                }
+                if (playlistPlaybackNotice.isNotBlank()) {
+                    AlertDialog(
+                        onDismissRequest = onDismissPlaylistNotice,
+                        title = { Text("Playlist playback", color = MainText) },
+                        text = { Text(playlistPlaybackNotice, color = Muted) },
+                        confirmButton = {
+                            TextButton(onClick = onDismissPlaylistNotice) { Text("OK", color = Gold) }
                         },
                         containerColor = Panel
                     )
@@ -1730,7 +1755,14 @@ private fun DepusicApp(
                                     ) {
                                         Column(modifier = Modifier.weight(1f).clickable { onPlayPlaylist(playlist) }) {
                                             Text(playlist.name, color = MainText, fontWeight = FontWeight.Medium)
-                                            Text(playlist.trackIds.size.toString() + " tracks", color = Muted, fontSize = 12.sp)
+                                            val availableCount = playlist.trackIds.count { id -> tracks.any { it.id == id } }
+                                            val unavailableCount = playlist.trackIds.size - availableCount
+                                            Text(
+                                                if (unavailableCount > 0) "$availableCount available · $unavailableCount unavailable"
+                                                else playlist.trackIds.size.toString() + " tracks",
+                                                color = if (unavailableCount > 0) Color(0xFFE0A36A) else Muted,
+                                                fontSize = 12.sp
+                                            )
                                         }
                                         Text("Delete", color = Muted,
                                             modifier = Modifier.clickable { playlistToDelete = playlist }.padding(8.dp))
