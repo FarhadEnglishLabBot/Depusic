@@ -1236,8 +1236,8 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (!hasPermission) {
-                        Text("Allow access to audio files to show music stored on this device.", color = Muted)
+                    if (!hasPermission && folderSources.isEmpty()) {
+                        Text("Allow audio access or select a folder to add music to Depusic.", color = Muted)
                     } else if (visibleTracks.isEmpty()) {
                         Text(
                             if (showFavoritesOnly) "No favorites yet. Tap the heart beside a song to save it here."
