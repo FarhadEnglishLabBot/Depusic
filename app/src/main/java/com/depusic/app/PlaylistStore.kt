@@ -23,8 +23,8 @@ class PlaylistStore(context: Context) {
                     val ids = item.optJSONArray("trackIds") ?: JSONArray()
                     val trackIds = buildList {
                         for (trackIndex in 0 until ids.length()) {
-                            val id = ids.optLong(trackIndex, -1L)
-                            if (id >= 0L) add(id)
+                            val rawId = ids.opt(trackIndex)
+                            if (rawId is Number) add(rawId.toLong())
                         }
                     }
                     val id = item.optString("id")
