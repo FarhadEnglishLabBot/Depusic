@@ -1073,6 +1073,50 @@ private fun DepusicApp(
                             }
                         }
                     }
+                    if (folderSources.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("SELECTED FOLDERS", color = Gold, fontSize = 10.sp, letterSpacing = 1.1.sp)
+                            folderSources.forEach { source ->
+                                val folderLabel = DocumentFile.fromTreeUri(
+                                    LocalContext.current,
+                                    Uri.parse(source)
+                                )?.name ?: "Selected folder"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("▰", color = Gold, fontSize = 14.sp)
+                                    Text(
+                                        folderLabel,
+                                        color = MainText,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        "Remove",
+                                        color = Muted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.clickable { onRemoveFolder(source) }.padding(6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            "+ Select folders",
+                            color = Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { onSelectFolder() }.padding(vertical = 8.dp)
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = libraryQuery,
