@@ -440,8 +440,12 @@ class MainActivity : ComponentActivity() {
                 val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
                 val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
+                var mediaStoreScanSucceeded = false
                 try {
-                    contentResolver.query(collection, projection, selection, null, sort)?.use { cursor ->
+                    val mediaCursor = contentResolver.query(collection, projection, selection, null, sort)
+                        ?: return@withContext null
+                    mediaCursor.use { cursor ->
+                        mediaStoreScanSucceeded = true
                         val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                         val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                         val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
@@ -449,7 +453,6 @@ class MainActivity : ComponentActivity() {
                         val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
                         val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                         val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                        val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
 
                         while (cursor.moveToNext()) {
                             val id = cursor.getLong(idCol)
@@ -472,7 +475,8 @@ class MainActivity : ComponentActivity() {
                             collected += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
                         }
                     }
-                } catch (_: SecurityException) {
+                } catch (_: Exception) {
+                    return@withContext null
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
@@ -523,13 +527,21 @@ class MainActivity : ComponentActivity() {
                         null
                     }
                 }
+                if (roots.size != selectedFolderUris.size) return@withContext null
                 val stack = ArrayDeque<Pair<DocumentFile, String>>()
                 roots.forEach { (root, rootPath) -> stack.add(root to rootPath) }
                 var scannedCount = 0
                 var visitedEntries = 0
+                var folderScanFailed = false
                 while (stack.isNotEmpty() && scannedCount < 5000 && visitedEntries < 10000) {
                     val (directory, path) = stack.removeLast()
-                    val children = try { directory.listFiles() } catch (_: Exception) { emptyArray() }
+                    val children = try {
+                        directory.listFiles()
+                    } catch (_: Exception) {
+                        folderScanFailed = true
+                        emptyArray()
+                    }
+                    if (folderScanFailed) break
                     for (child in children) {
                         visitedEntries++
                         if (scannedCount >= 5000 || visitedEntries >= 10000) break
@@ -576,10 +588,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (folderScanFailed) return@withContext null
+                if (!mediaStoreScanSucceeded && roots.isEmpty()) return@withContext null
                 collected.sortedBy { it.title.lowercase() }
             }
-            tracks.clear()
-            tracks.addAll(result)
+            if (result != null) {
+                tracks.clear()
+                tracks.addAll(result)
+            }
         }
     }
 
