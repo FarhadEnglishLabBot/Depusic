@@ -1301,7 +1301,7 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
-    val hiddenUriSet = remember(hiddenTrackUris) { hiddenTrackUris.toSet() }
+    val hiddenUriSet = hiddenTrackUris.toSet()
     val libraryTracks = tracks.filterNot { it.uri.toString() in hiddenUriSet }
     val hiddenTracks = tracks.filter { it.uri.toString() in hiddenUriSet }
     val potentialDuplicateGroups = remember(libraryTracks) {
@@ -1674,7 +1674,7 @@ private fun DepusicApp(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (showFavoritesOnly) "${visibleTracks.size} favorite tracks" else "${tracks.size} local tracks",
+                            if (showFavoritesOnly) "${visibleTracks.size} favorite tracks" else "${libraryTracks.size} local tracks",
                             color = Muted,
                             fontSize = 12.sp
                         )
