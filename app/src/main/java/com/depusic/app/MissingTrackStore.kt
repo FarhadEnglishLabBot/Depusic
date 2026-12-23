@@ -21,7 +21,7 @@ object MissingTrackStore {
     private const val SOURCE_SIGNATURE = "source_signature"
     private const val MISSING = "missing_items"
 
-    fun update(context: Context, current: List<LocalTrack>, sourceSignature: String): List<MissingTrack> {
+    internal fun update(context: Context, current: List<LocalTrack>, sourceSignature: String): List<MissingTrack> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val oldSignature = prefs.getString(SOURCE_SIGNATURE, null)
         val oldSnapshot = readSnapshot(prefs.getString(SNAPSHOT, "[]").orEmpty())
@@ -33,7 +33,7 @@ object MissingTrackStore {
             oldSnapshot.forEach { previous ->
                 val key = previous.uri.toString()
                 if (key !in currentByUri && key !in missing) {
-                    missing[key] = previous.toMissing()
+                    missing[key] = previous
                 }
             }
         }
