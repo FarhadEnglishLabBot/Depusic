@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import android.content.ComponentName
 import android.content.Context
+import android.media.MediaExtractor
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -164,6 +165,83 @@ private fun findExactDuplicateGroups(
         .filter { it.size > 1 }
         .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
     return ExactDuplicateScanResult(groups, unreadableCount)
+}
+
+private data class AudioStreamScanResult(
+    val groups: List<List<LocalTrack>>,
+    val unreadableCount: Int,
+    val sizeLimitedCount: Int
+)
+
+private fun fingerprintAudioStream(context: Context, track: LocalTrack): String? {
+    val extractor = MediaExtractor()
+    try {
+        extractor.setDataSource(context, track.uri, null)
+        val audioTrackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+            extractor.getTrackFormat(index).getString(android.media.MediaFormat.KEY_MIME)
+                ?.startsWith("audio/") == true
+        } ?: return null
+
+        val format = extractor.getTrackFormat(audioTrackIndex)
+        val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return null
+        extractor.selectTrack(audioTrackIndex)
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(mime.toByteArray(Charsets.UTF_8))
+        var buffer = java.nio.ByteBuffer.allocate(256 * 1024)
+        var totalBytes = 0L
+        var sampleCount = 0
+
+        while (true) {
+            val sampleSize = extractor.sampleSize
+            if (sampleSize < 0L) break
+            if (sampleSize > 4L * 1024L * 1024L ||
+                totalBytes + sampleSize > 128L * 1024L * 1024L
+            ) return null
+
+            val required = sampleSize.toInt()
+            if (buffer.capacity() < required) {
+                buffer = java.nio.ByteBuffer.allocate(required)
+            }
+            buffer.clear()
+            val read = extractor.readSampleData(buffer, 0)
+            if (read < 0) break
+            digest.update(buffer.array(), 0, read)
+            totalBytes += read
+            sampleCount++
+            if (!extractor.advance()) break
+        }
+
+        if (sampleCount == 0 || totalBytes == 0L) return null
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    } finally {
+        extractor.release()
+    }
+}
+
+private fun findMatchingAudioStreams(
+    context: Context,
+    candidateGroups: List<List<LocalTrack>>
+): AudioStreamScanResult {
+    val hashes = linkedMapOf<String, MutableList<LocalTrack>>()
+    var unreadableCount = 0
+    var sizeLimitedCount = 0
+    candidateGroups.flatten().distinctBy { it.uri.toString() }.forEach { track ->
+        try {
+            val fingerprint = fingerprintAudioStream(context, track)
+            if (fingerprint == null) {
+                sizeLimitedCount++
+            } else {
+                hashes.getOrPut(fingerprint) { mutableListOf() }.add(track)
+            }
+        } catch (_: Exception) {
+            unreadableCount++
+        }
+    }
+    val groups = hashes.values
+        .filter { it.size > 1 }
+        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+    return AudioStreamScanResult(groups, unreadableCount, sizeLimitedCount)
 }
 
 class MainActivity : ComponentActivity() {
@@ -994,7 +1072,12 @@ private fun DepusicApp(
         mutableStateOf(emptyList<List<LocalTrack>>())
     }
     var exactDuplicateMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
+    var audioStreamDuplicateGroups by remember(tracks.map { it.id }) {
+        mutableStateOf(emptyList<List<LocalTrack>>())
+    }
+    var audioStreamMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
     var isVerifyingDuplicates by remember { mutableStateOf(false) }
+    var isCheckingAudioStreams by remember { mutableStateOf(false) }
     val duplicateScope = rememberCoroutineScope()
     val duplicateContext = LocalContext.current
     val filteredTracks = tracks.filter { track ->
@@ -1578,6 +1661,60 @@ private fun DepusicApp(
                         }
                         if (exactDuplicateMessage.isNotBlank()) {
                             Text(exactDuplicateMessage, color = Muted, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "For files with different tags or container metadata, compare the encoded audio stream:",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            if (isCheckingAudioStreams) "Comparing audio streams…" else "Compare audio streams",
+                            color = if (isCheckingAudioStreams) Muted else Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable(enabled = !isCheckingAudioStreams && !isVerifyingDuplicates) {
+                                isCheckingAudioStreams = true
+                                audioStreamDuplicateGroups = emptyList()
+                                audioStreamMessage = ""
+                                duplicateScope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        findMatchingAudioStreams(duplicateContext, potentialDuplicateGroups)
+                                    }
+                                    audioStreamDuplicateGroups = result.groups
+                                    audioStreamMessage = buildString {
+                                        append("Found ")
+                                        append(result.groups.size)
+                                        append(" matching audio-stream groups. ")
+                                        if (result.unreadableCount > 0) {
+                                            append(result.unreadableCount)
+                                            append(" files could not be read. ")
+                                        }
+                                        if (result.sizeLimitedCount > 0) {
+                                            append(result.sizeLimitedCount)
+                                            append(" files exceeded the safety limits or had no readable audio stream. ")
+                                        }
+                                        if (result.groups.isEmpty()) append("No matching encoded audio streams found.")
+                                    }
+                                    isCheckingAudioStreams = false
+                                }
+                            }.padding(vertical = 8.dp)
+                        )
+                        if (audioStreamMessage.isNotBlank()) {
+                            Text(audioStreamMessage, color = Muted, fontSize = 11.sp)
+                        }
+                        if (audioStreamDuplicateGroups.isNotEmpty()) {
+                            Text("MATCHING AUDIO STREAMS", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                            audioStreamDuplicateGroups.forEachIndexed { index, group ->
+                                Surface(color = Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text("Same encoded audio · ${group.size} files", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        group.forEach { track ->
+                                            Text(track.title + " · " + track.artist, color = MainText, fontSize = 12.sp)
+                                            Text(track.folder + " · " + formatTime(track.duration), color = Muted, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (exactDuplicateGroups.isNotEmpty()) {
                             Text("CONFIRMED IDENTICAL FILES", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
