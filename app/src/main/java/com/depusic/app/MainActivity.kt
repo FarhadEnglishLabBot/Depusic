@@ -104,6 +104,23 @@ internal data class LocalTrack(
     val uri: Uri
 )
 
+private object HiddenTrackStore {
+    private const val PREFS = "DepusicHiddenTracks"
+    private const val KEY_URIS = "uris"
+
+    fun load(context: Context): Set<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_URIS, emptySet()).orEmpty().toSet()
+
+    fun setHidden(context: Context, uri: Uri, hidden: Boolean): Set<String> {
+        val saved = load(context).toMutableSet()
+        if (hidden) saved.add(uri.toString()) else saved.remove(uri.toString())
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_URIS, saved).apply()
+        return saved
+    }
+}
+
 private fun detectPotentialDuplicateGroups(tracks: List<LocalTrack>): List<List<LocalTrack>> {
     fun normalize(value: String): String =
         value.trim().lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
@@ -453,6 +470,7 @@ class MainActivity : ComponentActivity() {
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
     private val missingTracks = mutableStateListOf<MissingTrack>()
+    private val hiddenTrackUris = mutableStateListOf<String>()
     private val folderSources = mutableStateListOf<String>()
     private val unavailableFolderSources = mutableStateListOf<String>()
     private val queue = mutableStateListOf<LocalTrack>()
@@ -571,6 +589,7 @@ class MainActivity : ComponentActivity() {
         playlists.addAll(PlaylistStore(this).load())
         favorites.addAll(FavoritesStore(this).load())
         missingTracks.addAll(MissingTrackStore.load(this))
+        hiddenTrackUris.addAll(HiddenTrackStore.load(this).sorted())
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
@@ -588,6 +607,15 @@ class MainActivity : ComponentActivity() {
             DepusicApp(
                 tracks = tracks,
                 missingTracks = missingTracks,
+                hiddenTrackUris = hiddenTrackUris,
+                onHideTrack = { track ->
+                    hiddenTrackUris.clear()
+                    hiddenTrackUris.addAll(HiddenTrackStore.setHidden(this, track.uri, true).sorted())
+                },
+                onRestoreHiddenTrack = { track ->
+                    hiddenTrackUris.clear()
+                    hiddenTrackUris.addAll(HiddenTrackStore.setHidden(this, track.uri, false).sorted())
+                },
                 onRemoveMissingTrack = { uri ->
                     missingTracks.clear()
                     missingTracks.addAll(MissingTrackStore.remove(this, uri))
@@ -1187,6 +1215,9 @@ class MainActivity : ComponentActivity() {
 private fun DepusicApp(
     tracks: List<LocalTrack>,
     missingTracks: List<MissingTrack>,
+    hiddenTrackUris: List<String>,
+    onHideTrack: (LocalTrack) -> Unit,
+    onRestoreHiddenTrack: (LocalTrack) -> Unit,
     onRemoveMissingTrack: (Uri) -> Unit,
     onRestoreMissingTrack: (Uri) -> Unit,
     missingRestoreMessage: String,
@@ -1246,6 +1277,7 @@ private fun DepusicApp(
     var showFavoritesOnly by remember { mutableStateOf(false) }
     var showMissingFiles by remember { mutableStateOf(false) }
     var showPotentialDuplicates by remember { mutableStateOf(false) }
+    var showHiddenTracks by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
     var artistViewMode by remember { mutableStateOf(0) }
@@ -1269,8 +1301,11 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
-    val potentialDuplicateGroups = remember(tracks.toList()) {
-        detectPotentialDuplicateGroups(tracks)
+    val hiddenUriSet = remember(hiddenTrackUris) { hiddenTrackUris.toSet() }
+    val libraryTracks = tracks.filterNot { it.uri.toString() in hiddenUriSet }
+    val hiddenTracks = tracks.filter { it.uri.toString() in hiddenUriSet }
+    val potentialDuplicateGroups = remember(libraryTracks) {
+        detectPotentialDuplicateGroups(libraryTracks)
     }
     var exactDuplicateGroups by remember(tracks.map { it.id }) {
         mutableStateOf(emptyList<List<LocalTrack>>())
@@ -1289,7 +1324,7 @@ private fun DepusicApp(
     var approximateAudioMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
     val duplicateScope = rememberCoroutineScope()
     val duplicateContext = LocalContext.current
-    val filteredTracks = tracks.filter { track ->
+    val filteredTracks = libraryTracks.filter { track ->
         (!showFavoritesOnly || track.id in favorites) &&
             (libraryQuery.isBlank() ||
                 track.title.contains(libraryQuery.trim(), ignoreCase = true) ||
@@ -1668,14 +1703,15 @@ private fun DepusicApp(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (showMissingFiles || showPotentialDuplicates) "‹ Back to library"
+                            if (showMissingFiles || showPotentialDuplicates || showHiddenTracks) "‹ Back to library"
                             else "Missing files (" + missingTracks.size + ")",
                             color = Gold,
                             fontSize = 12.sp,
                             modifier = Modifier.clickable {
-                                if (showMissingFiles || showPotentialDuplicates) {
+                                if (showMissingFiles || showPotentialDuplicates || showHiddenTracks) {
                                     showMissingFiles = false
                                     showPotentialDuplicates = false
+                                    showHiddenTracks = false
                                 } else {
                                     showMissingFiles = true
                                     showPotentialDuplicates = false
@@ -1683,7 +1719,18 @@ private fun DepusicApp(
                                 }
                             }.padding(vertical = 7.dp)
                         )
-                        if (!showMissingFiles && !showPotentialDuplicates) {
+                        if (!showMissingFiles && !showPotentialDuplicates && !showHiddenTracks) {
+                            Text(
+                                "Hidden from library (" + hiddenTrackUris.size + ")",
+                                color = Gold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    showHiddenTracks = true
+                                    showMissingFiles = false
+                                    showPotentialDuplicates = false
+                                    showFavoritesOnly = false
+                                }.padding(vertical = 7.dp)
+                            )
                             Text(
                                 "Potential duplicates (" + potentialDuplicateGroups.size + ")",
                                 color = Gold,
@@ -2029,8 +2076,49 @@ private fun DepusicApp(
                                                         fontSize = 10.sp,
                                                         modifier = Modifier.clickable { trackDetails = track }.padding(6.dp)
                                                     )
+                                                    Text(
+                                                        "Hide",
+                                                        color = Gold,
+                                                        fontSize = 10.sp,
+                                                        modifier = Modifier.clickable { onHideTrack(track) }.padding(6.dp)
+                                                    )
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (showHiddenTracks) {
+                        Text(
+                            "These tracks are hidden only inside Depusic. Their audio files remain on your device, and playlist/favorite references are preserved.",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+                        if (hiddenTracks.isEmpty()) {
+                            Text("No hidden tracks are currently available to restore.", color = Muted, fontSize = 13.sp)
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(hiddenTracks, key = { _, track -> track.uri.toString() }) { _, track ->
+                                    Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(13.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                Text(track.artist + " · " + track.album, color = Muted, fontSize = 11.sp)
+                                                Text(track.folder + " · " + formatTime(track.duration), color = Muted, fontSize = 10.sp)
+                                            }
+                                            Text(
+                                                "Restore",
+                                                color = Gold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.clickable { onRestoreHiddenTrack(track) }.padding(8.dp)
+                                            )
                                         }
                                     }
                                 }
