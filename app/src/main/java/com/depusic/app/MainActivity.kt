@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.provider.OpenableColumns
 import android.util.LruCache
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -54,6 +55,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +82,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.security.MessageDigest
 
 private val Ink = Color(0xFF11110F)
 private val Panel = Color(0xFF1B1B18)
@@ -127,6 +130,40 @@ private fun detectPotentialDuplicateGroups(tracks: List<LocalTrack>): List<List<
             clusters.filter { it.size > 1 }
         }
         .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+}
+
+private data class ExactDuplicateScanResult(
+    val groups: List<List<LocalTrack>>,
+    val unreadableCount: Int
+)
+
+private fun findExactDuplicateGroups(
+    context: Context,
+    candidateGroups: List<List<LocalTrack>>
+): ExactDuplicateScanResult {
+    val hashes = linkedMapOf<String, MutableList<LocalTrack>>()
+    var unreadableCount = 0
+    candidateGroups.flatten().distinctBy { it.uri.toString() }.forEach { track ->
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            context.contentResolver.openInputStream(track.uri)?.buffered()?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+                val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+                hashes.getOrPut(hash) { mutableListOf() }.add(track)
+            } ?: run { unreadableCount++ }
+        } catch (_: Exception) {
+            unreadableCount++
+        }
+    }
+    val groups = hashes.values
+        .filter { it.size > 1 }
+        .sortedWith(compareByDescending<List<LocalTrack>> { it.size }.thenBy { it.first().title.lowercase() })
+    return ExactDuplicateScanResult(groups, unreadableCount)
 }
 
 class MainActivity : ComponentActivity() {
@@ -953,6 +990,13 @@ private fun DepusicApp(
     val potentialDuplicateGroups = remember(tracks.toList()) {
         detectPotentialDuplicateGroups(tracks)
     }
+    var exactDuplicateGroups by remember(tracks.map { it.id }) {
+        mutableStateOf(emptyList<List<LocalTrack>>())
+    }
+    var exactDuplicateMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
+    var isVerifyingDuplicates by remember { mutableStateOf(false) }
+    val duplicateScope = rememberCoroutineScope()
+    val duplicateContext = LocalContext.current
     val filteredTracks = tracks.filter { track ->
         (!showFavoritesOnly || track.id in favorites) &&
             (libraryQuery.isBlank() ||
@@ -1490,10 +1534,65 @@ private fun DepusicApp(
                     }
                     if (showPotentialDuplicates) {
                         Text(
-                            "These are possible matches based on normalized song title, artist and a duration difference of up to 2.5 seconds. Different recordings can still match, so review them carefully. No files, favorites or playlist entries are changed here.",
+                            "First, matches are grouped by song title, artist and similar duration. Verify exact matches compares the actual file contents using SHA-256. Only byte-for-byte identical files are confirmed; files with different tags or audio encoding may not match. Nothing is deleted or changed.",
                             color = Muted,
                             fontSize = 12.sp
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                if (isVerifyingDuplicates) "Comparing file contents…" else "Exact matches: ${exactDuplicateGroups.size} groups",
+                                color = Gold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                if (isVerifyingDuplicates) "Please wait" else "Verify exact matches",
+                                color = if (isVerifyingDuplicates) Muted else Gold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable(enabled = !isVerifyingDuplicates) {
+                                    isVerifyingDuplicates = true
+                                    exactDuplicateGroups = emptyList()
+                                    exactDuplicateMessage = ""
+                                    duplicateScope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            findExactDuplicateGroups(duplicateContext, potentialDuplicateGroups)
+                                        }
+                                        exactDuplicateGroups = result.groups
+                                        exactDuplicateMessage = buildString {
+                                            append("Checked ")
+                                            append(potentialDuplicateGroups.flatten().distinctBy { it.uri.toString() }.size)
+                                            append(" candidate files. ")
+                                            if (result.unreadableCount > 0) {
+                                                append(result.unreadableCount)
+                                                append(" could not be read.")
+                                            }
+                                            if (result.groups.isEmpty()) append(" No byte-for-byte identical files found.")
+                                        }
+                                        isVerifyingDuplicates = false
+                                    }
+                                }.padding(7.dp)
+                            )
+                        }
+                        if (exactDuplicateMessage.isNotBlank()) {
+                            Text(exactDuplicateMessage, color = Muted, fontSize = 11.sp)
+                        }
+                        if (exactDuplicateGroups.isNotEmpty()) {
+                            Text("CONFIRMED IDENTICAL FILES", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                            exactDuplicateGroups.forEachIndexed { index, group ->
+                                Surface(color = Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text("Identical file group ${index + 1} · ${group.size} copies", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        group.forEach { track ->
+                                            Text(track.title + " · " + track.artist, color = MainText, fontSize = 12.sp)
+                                            Text(track.folder + " · " + formatTime(track.duration), color = Muted, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (potentialDuplicateGroups.isEmpty()) {
                             Text("No potential duplicate groups found.", color = Muted, fontSize = 13.sp)
                         } else {
