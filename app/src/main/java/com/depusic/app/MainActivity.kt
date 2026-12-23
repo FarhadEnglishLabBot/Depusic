@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
     private val artworkSearchMessage = mutableStateOf("")
     private val artworkRevision = mutableStateOf(0)
     private var pendingGalleryExport: Triple<Long, String, String>? = null
+    private var lastLibraryScanAt = 0L
 
     private val folderPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -271,6 +272,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val hasAudioPermission = ContextCompat.checkSelfPermission(this, audioPermission()) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasSelectedFolderAccess = folderSources.any { source ->
+            contentResolver.persistedUriPermissions.any {
+                it.uri.toString() == source && it.isReadPermission
+            }
+        }
+        val now = System.currentTimeMillis()
+        if ((hasAudioPermission || hasSelectedFolderAccess) &&
+            lastLibraryScanAt > 0L && now - lastLibraryScanAt >= 5000L
+        ) {
+            loadLocalTracks()
+        }
+    }
+
     private fun searchArtwork(album: String, artist: String) {
         artworkResults.clear()
         artworkSearchMessage.value = "Searching…"
@@ -397,6 +415,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadLocalTracks() {
+        lastLibraryScanAt = System.currentTimeMillis()
         val selectedFolderUris = folderSources.toList()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -1115,14 +1134,15 @@ private fun DepusicApp(
                                 fontSize = 11.sp,
                                 modifier = Modifier.clickable { showFavoritesOnly = !showFavoritesOnly }.padding(end = 8.dp)
                             )
+                            val hasSelectedFolderAccess = folderSources.any { it !in unavailableFolderSources }
                             Button(onClick = {
-                            if (hasPermission) onScan()
-                            else permissionLauncher.launch(
-                                if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-                                else Manifest.permission.READ_EXTERNAL_STORAGE
-                            )
-                        }) {
-                                Text(if (hasPermission) "Rescan" else "Allow music access")
+                                if (hasPermission || hasSelectedFolderAccess) onScan()
+                                else permissionLauncher.launch(
+                                    if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+                                    else Manifest.permission.READ_EXTERNAL_STORAGE
+                                )
+                            }) {
+                                Text(if (hasPermission || hasSelectedFolderAccess) "Rescan" else "Allow music access")
                             }
                         }
                     }
