@@ -1261,6 +1261,11 @@ private fun DepusicApp(
     var audioStreamMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
     var isVerifyingDuplicates by remember { mutableStateOf(false) }
     var isCheckingAudioStreams by remember { mutableStateOf(false) }
+    var isCheckingApproximateAudio by remember { mutableStateOf(false) }
+    var approximateAudioGroups by remember(tracks.map { it.id }) {
+        mutableStateOf(emptyList<List<LocalTrack>>())
+    }
+    var approximateAudioMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
     val duplicateScope = rememberCoroutineScope()
     val duplicateContext = LocalContext.current
     val filteredTracks = tracks.filter { track ->
@@ -1885,9 +1890,6 @@ private fun DepusicApp(
                         if (audioStreamMessage.isNotBlank()) {
                             Text(audioStreamMessage, color = Muted, fontSize = 11.sp)
                         }
-                        var isCheckingApproximateAudio by remember { mutableStateOf(false) }
-                        var approximateAudioGroups by remember { mutableStateOf(emptyList<List<LocalTrack>>()) }
-                        var approximateAudioMessage by remember { mutableStateOf("") }
                         Text(
                             if (isCheckingApproximateAudio) "Analyzing decoded audio…" else "Find similar audio after re-encoding",
                             color = if (isCheckingApproximateAudio) Muted else Gold,
