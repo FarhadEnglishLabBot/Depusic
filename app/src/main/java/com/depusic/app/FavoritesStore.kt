@@ -12,8 +12,8 @@ class FavoritesStore(context: Context) {
             val array = JSONArray(raw)
             buildList {
                 for (index in 0 until array.length()) {
-                    val id = array.optLong(index, -1L)
-                    if (id >= 0L) add(id)
+                    val rawId = array.opt(index)
+                    if (rawId is Number) add(rawId.toLong())
                 }
             }.distinct()
         } catch (_: Exception) {
@@ -26,7 +26,7 @@ class FavoritesStore(context: Context) {
 
     fun save(trackIds: List<Long>) {
         val array = JSONArray()
-        trackIds.distinct().filter { it >= 0L }.forEach(array::put)
+        trackIds.distinct().forEach(array::put)
         preferences.edit()
             .putString("favorite_track_ids", array.toString())
             .apply()
