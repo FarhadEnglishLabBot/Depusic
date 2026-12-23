@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val tracks = mutableStateListOf<LocalTrack>()
+    private val missingTracks = mutableStateListOf<MissingTrack>()
     private val folderSources = mutableStateListOf<String>()
     private val unavailableFolderSources = mutableStateListOf<String>()
     private val queue = mutableStateListOf<LocalTrack>()
@@ -191,6 +192,7 @@ class MainActivity : ComponentActivity() {
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
         favorites.addAll(FavoritesStore(this).load())
+        missingTracks.addAll(MissingTrackStore.load(this))
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
@@ -207,6 +209,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             DepusicApp(
                 tracks = tracks,
+                missingTracks = missingTracks,
+                onRemoveMissingTrack = { uri ->
+                    missingTracks.clear()
+                    missingTracks.addAll(MissingTrackStore.remove(this, uri))
+                },
                 folderSources = folderSources,
                 unavailableFolderSources = unavailableFolderSources,
                 onSelectFolder = { folderPickerLauncher.launch(null) },
@@ -593,8 +600,18 @@ class MainActivity : ComponentActivity() {
                 collected.sortedBy { it.title.lowercase() }
             }
             if (result != null) {
+                val hasAudioAccess = ContextCompat.checkSelfPermission(
+                    this@MainActivity, audioPermission()
+                ) == PackageManager.PERMISSION_GRANTED
+                val sourceSignature = buildString {
+                    append("audio=").append(hasAudioAccess)
+                    selectedFolderUris.sorted().forEach { append("|folder=").append(it) }
+                }
+                val updatedMissing = MissingTrackStore.update(this@MainActivity, result, sourceSignature)
                 tracks.clear()
                 tracks.addAll(result)
+                missingTracks.clear()
+                missingTracks.addAll(updatedMissing)
             }
         }
     }
@@ -746,6 +763,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DepusicApp(
     tracks: List<LocalTrack>,
+    missingTracks: List<MissingTrack>,
+    onRemoveMissingTrack: (Uri) -> Unit,
     queue: List<LocalTrack>,
     playlists: List<SavedPlaylist>,
     favorites: List<Long>,
@@ -798,6 +817,7 @@ private fun DepusicApp(
     var trackDetails by remember { mutableStateOf<LocalTrack?>(null) }
     var playlistToDelete by remember { mutableStateOf<SavedPlaylist?>(null) }
     var showFavoritesOnly by remember { mutableStateOf(false) }
+    var showMissingFiles by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
     var artistViewMode by remember { mutableStateOf(0) }
@@ -1183,7 +1203,21 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (folderSources.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            if (showMissingFiles) "‹ Back to library" else "Missing files (" + missingTracks.size + ")",
+                            color = Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                showMissingFiles = !showMissingFiles
+                                if (showMissingFiles) showFavoritesOnly = false
+                            }.padding(vertical = 7.dp)
+                        )
+                    }
+                    if (folderSources.isNotEmpty() && !showMissingFiles) {
                         val folderContext = LocalContext.current
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -1311,7 +1345,51 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (selectedLibraryGroup != null && libraryCategory == "Artists") {
+                    if (showMissingFiles) {
+                        if (missingTracks.isEmpty()) {
+                            Text(
+                                "No missing files detected. Depusic compares successful scans with your previous library snapshot.",
+                                color = Muted,
+                                fontSize = 13.sp
+                            )
+                        } else {
+                            Text(
+                                "These tracks were present in an earlier successful scan but are no longer accessible. Removing an entry here does not delete the audio file or alter playlists.",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(missingTracks, key = { _, track -> track.uri.toString() }) { _, track ->
+                                    Surface(
+                                        color = Panel,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(13.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(track.title, color = MainText, fontWeight = FontWeight.Medium)
+                                                Text(track.artist + " · " + track.album, color = Muted, fontSize = 11.sp)
+                                                Text(track.folder, color = Muted, fontSize = 10.sp, maxLines = 1)
+                                            }
+                                            Text(
+                                                "Remove entry",
+                                                color = Gold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.clickable { onRemoveMissingTrack(track.uri) }.padding(7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!showMissingFiles && selectedLibraryGroup != null && libraryCategory == "Artists") {
                         ArtistProfileCard(artistName = selectedLibraryGroup.orEmpty())
                         val artistTracks = selectedGroupTracks
                         val albumCount = artistAlbumGroups.size
@@ -1357,15 +1435,15 @@ private fun DepusicApp(
                             }
                         }
                     }
-                    if (!hasPermission && folderSources.isEmpty()) {
+                    if (!showMissingFiles && !hasPermission && folderSources.isEmpty()) {
                         Text("Allow audio access or select a folder to add music to Depusic.", color = Muted)
-                    } else if (visibleTracks.isEmpty()) {
+                    } else if (!showMissingFiles && visibleTracks.isEmpty()) {
                         Text(
                             if (showFavoritesOnly) "No favorites yet. Tap the heart beside a song to save it here."
                             else "No music files found. Add audio files to your device and scan again.",
                             color = Muted
                         )
-                    } else if (libraryCategory == "Folders") {
+                    } else if (!showMissingFiles && libraryCategory == "Folders") {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (childFolders.isEmpty() && directFolderTracks.isEmpty()) {
                                 Text("No subfolders or tracks in this folder.", color = Muted, fontSize = 12.sp)
@@ -1426,7 +1504,7 @@ private fun DepusicApp(
                                 }
                             }
                         }
-                    } else if (libraryCategory != "Songs" && selectedLibraryGroup == null) {
+                    } else if (!showMissingFiles && libraryCategory != "Songs" && selectedLibraryGroup == null) {
                         if (libraryCategory == "Artists" && artistViewMode == 1) {
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
@@ -1498,7 +1576,7 @@ private fun DepusicApp(
                             }
                         }
                         }
-                    } else {
+                    } else if (!showMissingFiles) {
                         val tracksToShow = if (libraryCategory == "Songs") visibleTracks else if (libraryCategory == "Artists") artistTracksToShow else selectedGroupTracks
                         if (tracksToShow.isEmpty()) {
                             Text("No tracks in this section.", color = Muted)
