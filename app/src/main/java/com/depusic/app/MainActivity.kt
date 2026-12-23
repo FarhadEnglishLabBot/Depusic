@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
     private val artworkSearchMessage = mutableStateOf("")
     private val artworkRevision = mutableStateOf(0)
     private var pendingGalleryExport: Triple<Long, String, String>? = null
+    private var pendingMissingRestoreUri: Uri? = null
+    private val missingRestoreMessage = mutableStateOf("")
     private var lastLibraryScanAt = 0L
 
     private val folderPickerLauncher = registerForActivityResult(
@@ -151,6 +153,31 @@ class MainActivity : ComponentActivity() {
             } catch (_: SecurityException) {
                 // Do not save a folder unless Android grants persistent read access.
             }
+        }
+    }
+
+    private val missingFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val oldUri = pendingMissingRestoreUri
+        pendingMissingRestoreUri = null
+        if (uri != null && oldUri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                val readable = contentResolver.openInputStream(uri)?.use { true } ?: false
+                if (!readable) throw SecurityException("Selected file is not readable")
+                missingTracks.clear()
+                missingTracks.addAll(MissingTrackStore.restore(this, oldUri, uri))
+                missingRestoreMessage.value = "File linked successfully. The original playlist and favorite IDs were preserved."
+                loadLocalTracks()
+            } catch (_: Exception) {
+                missingRestoreMessage.value = "Could not access that file. Choose an audio file you can open."
+            }
+        } else {
+            missingRestoreMessage.value = "No file selected."
         }
     }
 
@@ -214,6 +241,12 @@ class MainActivity : ComponentActivity() {
                     missingTracks.clear()
                     missingTracks.addAll(MissingTrackStore.remove(this, uri))
                 },
+                onRestoreMissingTrack = { uri ->
+                    pendingMissingRestoreUri = uri
+                    missingRestoreMessage.value = ""
+                    missingFilePickerLauncher.launch(arrayOf("audio/*"))
+                },
+                missingRestoreMessage = missingRestoreMessage.value,
                 folderSources = folderSources,
                 unavailableFolderSources = unavailableFolderSources,
                 onSelectFolder = { folderPickerLauncher.launch(null) },
@@ -600,6 +633,31 @@ class MainActivity : ComponentActivity() {
                     return@withContext null
                 }
                 if (!mediaStoreScanSucceeded && roots.isEmpty()) return@withContext null
+
+                // Re-add explicitly relinked files using their original IDs so playlists and favorites remain connected.
+                val restoredItems = MissingTrackStore.loadRestored(this@MainActivity)
+                restoredItems.forEach { restored ->
+                    if (collected.any { it.id == restored.id && it.uri != restored.uri }) return@forEach
+                    val readable = try {
+                        contentResolver.openInputStream(restored.uri)?.use { true } ?: false
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!readable) return@forEach
+                    collected.removeAll { it.uri == restored.uri }
+                    collected.add(
+                        LocalTrack(
+                            restored.id,
+                            restored.title,
+                            restored.artist,
+                            restored.album,
+                            "Restored files",
+                            -1L,
+                            restored.duration,
+                            restored.uri
+                        )
+                    )
+                }
                 collected.sortedBy { it.title.lowercase() }
             }
             if (result != null) {
@@ -767,6 +825,8 @@ private fun DepusicApp(
     tracks: List<LocalTrack>,
     missingTracks: List<MissingTrack>,
     onRemoveMissingTrack: (Uri) -> Unit,
+    onRestoreMissingTrack: (Uri) -> Unit,
+    missingRestoreMessage: String,
     queue: List<LocalTrack>,
     playlists: List<SavedPlaylist>,
     favorites: List<Long>,
@@ -1348,6 +1408,9 @@ private fun DepusicApp(
                         }
                     }
                     if (showMissingFiles) {
+                        if (missingRestoreMessage.isNotBlank()) {
+                            Text(missingRestoreMessage, color = Gold, fontSize = 11.sp)
+                        }
                         if (missingTracks.isEmpty()) {
                             Text(
                                 "No missing files detected. Depusic compares successful scans with your previous library snapshot.",
@@ -1379,12 +1442,20 @@ private fun DepusicApp(
                                                 Text(track.artist + " · " + track.album, color = Muted, fontSize = 11.sp)
                                                 Text(track.folder, color = Muted, fontSize = 10.sp, maxLines = 1)
                                             }
-                                            Text(
-                                                "Remove entry",
-                                                color = Gold,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.clickable { onRemoveMissingTrack(track.uri) }.padding(7.dp)
-                                            )
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    "Locate file",
+                                                    color = Gold,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.clickable { onRestoreMissingTrack(track.uri) }.padding(6.dp)
+                                                )
+                                                Text(
+                                                    "Remove entry",
+                                                    color = Muted,
+                                                    fontSize = 10.sp,
+                                                    modifier = Modifier.clickable { onRemoveMissingTrack(track.uri) }.padding(6.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
