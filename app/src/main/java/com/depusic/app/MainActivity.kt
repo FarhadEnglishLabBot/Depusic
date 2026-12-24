@@ -730,6 +730,9 @@ class MainActivity : ComponentActivity() {
                 lyricsRecord = lyricsRecord.value,
                 translatedLyrics = translatedLyrics.value,
                 translationMessage = translationMessage.value,
+                onRetryTranslation = {
+                    mediaController?.currentMediaItem?.let { loadLyricsForMediaItem(it) }
+                },
                 lyricsMessage = lyricsMessage.value,
                 lyricsDisplayMode = lyricsDisplayMode.value,
                 onLyricsDisplayModeChange = { mode ->
@@ -1572,6 +1575,7 @@ private fun DepusicApp(
     lyricsRecord: LyricsRecord?,
     translatedLyrics: String?,
     translationMessage: String,
+    onRetryTranslation: () -> Unit,
     lyricsMessage: String,
     lyricsDisplayMode: String,
     onLyricsDisplayModeChange: (String) -> Unit,
@@ -3058,9 +3062,7 @@ private fun DepusicApp(
                             record = lyricsRecord,
                             translatedText = translatedLyrics,
                             translationMessage = translationMessage,
-                            onRetryTranslation = {
-                                mediaController?.currentMediaItem?.let { loadLyricsForMediaItem(it) }
-                            },
+                            onRetryTranslation = onRetryTranslation,
                             message = lyricsMessage,
                             positionMs = position,
                             displayMode = lyricsDisplayMode,
