@@ -1182,16 +1182,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun clearSavedPlaybackState() {
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+            .remove("resumeQueueUris")
+            .remove("resumeCurrentUri")
+            .remove("resumePositionMs")
+            .apply()
+    }
+
     private fun savePlaybackState() {
         val controller = mediaController ?: return
-        if (controller.mediaItemCount <= 0 || queue.isEmpty()) {
-            getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
-                .remove("resumeQueueUris")
-                .remove("resumeCurrentUri")
-                .remove("resumePositionMs")
-                .apply()
-            return
-        }
+        if (controller.mediaItemCount <= 0 || queue.isEmpty()) return
         val currentUri = controller.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         val queueUris = JSONArray()
         queue.forEach { queueUris.put(it.uri.toString()) }
@@ -1251,6 +1252,7 @@ class MainActivity : ComponentActivity() {
         controller.removeMediaItem(index)
         if (index in queue.indices) queue.removeAt(index)
         if (controller.mediaItemCount == 0) {
+            clearSavedPlaybackState()
             nowPlaying.value = "Nothing playing"
             isPlaying.value = false
             currentPosition.value = 0L
@@ -1271,6 +1273,7 @@ class MainActivity : ComponentActivity() {
 
     private fun clearQueue() {
         mediaController?.clearMediaItems()
+        clearSavedPlaybackState()
         queue.clear()
         nowPlaying.value = "Nothing playing"
         isPlaying.value = false
