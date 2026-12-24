@@ -122,13 +122,13 @@ internal object LyricsTranslationRepository {
                 continue
             }
 
-            val result = translateChunk(nonBlankChunk.joinToString("\\n") { it.second }, targetLanguage)
+            val result = translateChunk(nonBlankChunk.joinToString("\n") { it.second }, targetLanguage)
             when (result) {
                 is ChunkResult.Success -> {
                     val returnedLines = result.text
-                        .replace("\\r\\n", "\\n")
-                        .replace('\\r', '\\n')
-                        .split('\\n')
+                        .replace("\r\n", "\n")
+                        .replace('\r', '\n')
+                        .split('\n')
                     if (returnedLines.size != nonBlankChunk.size) {
                         return@withContext LyricsTranslationResult.Failed(
                             "The translation service changed the lyric line structure; retry to preserve synchronization."
@@ -153,7 +153,7 @@ internal object LyricsTranslationRepository {
         if (translatedLines.size != lines.size || translatedLines.all { it.isBlank() }) {
             LyricsTranslationResult.Failed("Could not preserve one-to-one lyric translation alignment.")
         } else {
-            LyricsTranslationResult.Translated(translatedLines.joinToString("\\n"), detectedLanguage)
+            LyricsTranslationResult.Translated(translatedLines.joinToString("\n"), detectedLanguage)
         }
     }
 
