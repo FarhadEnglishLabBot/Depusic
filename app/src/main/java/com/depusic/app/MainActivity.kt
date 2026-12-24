@@ -491,7 +491,54 @@ class MainActivity : ComponentActivity() {
     private var pendingMissingRestoreUri: Uri? = null
     private val missingRestoreMessage = mutableStateOf("")
     private val playlistPlaybackNotice = mutableStateOf("")
+    private val backupMessage = mutableStateOf("")
     private var lastLibraryScanAt = 0L
+
+    private val backupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            backupMessage.value = "Backup export cancelled."
+        } else {
+            try {
+                val json = BackupStore.create(this)
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                    it.write(json)
+                } ?: throw IllegalStateException("Could not write the backup file.")
+                backupMessage.value = "Backup created successfully."
+            } catch (_: Exception) {
+                backupMessage.value = "Could not create the backup file."
+            }
+        }
+    }
+
+    private val backupImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) {
+            backupMessage.value = "Restore cancelled."
+        } else {
+            try {
+                val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: throw IllegalStateException("Could not read the selected file.")
+                val summary = BackupStore.restore(this, json)
+                favorites.clear()
+                favorites.addAll(FavoritesStore(this).load())
+                playlists.clear()
+                playlists.addAll(PlaylistStore(this).load())
+                hiddenTrackUris.clear()
+                hiddenTrackUris.addAll(HiddenTrackStore.load(this).sorted())
+                missingTracks.clear()
+                missingTracks.addAll(MissingTrackStore.load(this))
+                backupMessage.value = "Restored: ${summary.favoriteCount} favorites, ${summary.playlistCount} playlists, ${summary.hiddenTrackCount} hidden tracks, ${summary.missingTrackCount} missing-file records."
+                loadLocalTracks()
+            } catch (error: Exception) {
+                backupMessage.value = error.message?.take(160)?.let { "Restore failed: $it" }
+                    ?: "Restore failed. The backup file may be invalid."
+            }
+        }
+    }
 
     private val folderPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -628,6 +675,15 @@ class MainActivity : ComponentActivity() {
                 missingRestoreMessage = missingRestoreMessage.value,
                 playlistPlaybackNotice = playlistPlaybackNotice.value,
                 onDismissPlaylistNotice = { playlistPlaybackNotice.value = "" },
+                backupMessage = backupMessage.value,
+                onCreateBackup = {
+                    backupMessage.value = ""
+                    backupExportLauncher.launch("Depusic-backup.json")
+                },
+                onRestoreBackup = {
+                    backupMessage.value = ""
+                    backupImportLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                },
                 folderSources = folderSources,
                 unavailableFolderSources = unavailableFolderSources,
                 onSelectFolder = { folderPickerLauncher.launch(null) },
@@ -1223,6 +1279,9 @@ private fun DepusicApp(
     missingRestoreMessage: String,
     playlistPlaybackNotice: String,
     onDismissPlaylistNotice: () -> Unit,
+    backupMessage: String,
+    onCreateBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     queue: List<LocalTrack>,
     playlists: List<SavedPlaylist>,
     favorites: List<Long>,
@@ -2469,12 +2528,34 @@ private fun DepusicApp(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(Modifier.padding(20.dp)) {
-                            Text("Settings are being prepared.", color = MainText, fontSize = 18.sp)
+                            Text("Backup & Restore", color = MainText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Playback, appearance, storage and privacy controls will be added here.",
+                                "Export your favorites, playlists, hidden-track list and missing-file records to a JSON backup. Audio files are not included.",
                                 color = Muted,
                                 fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(onClick = onCreateBackup, modifier = Modifier.weight(1f)) {
+                                    Text("Create backup")
+                                }
+                                Button(onClick = onRestoreBackup, modifier = Modifier.weight(1f)) {
+                                    Text("Restore backup")
+                                }
+                            }
+                            if (backupMessage.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(backupMessage, color = if (backupMessage.startsWith("Restore failed") || backupMessage.startsWith("Could not")) Color(0xFFE0A36A) else Gold, fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Restoring replaces the saved Depusic lists on this device. Folder access permissions and audio files must be set up separately.",
+                                color = Muted,
+                                fontSize = 11.sp
                             )
                         }
                     }
