@@ -899,9 +899,11 @@ class MainActivity : ComponentActivity() {
                 is LyricsLookupResult.Found -> {
                     lyricsRecord.value = result.record
                     lyricsMessage.value = ""
-                    val sourceText = result.record.syncedLyrics?.let { synced ->
-                        parseTimedLyrics(synced).joinToString("\n") { it.text }
-                    }?.takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
+                    val timedSourceLines = result.record.syncedLyrics?.let { synced ->
+                        parseTimedLyrics(synced).map { it.text }
+                    }.orEmpty()
+                    val sourceText = timedSourceLines.joinToString("\n")
+                        .takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
                     if (sourceText.isNotBlank()) {
                         val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
@@ -920,7 +922,12 @@ class MainActivity : ComponentActivity() {
                             return@launch
                         }
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
-                        when (val translation = LyricsTranslationRepository.translateToPersian(sourceText)) {
+                        val translationResult = if (timedSourceLines.isNotEmpty()) {
+                            LyricsTranslationRepository.translateLinesToPersian(timedSourceLines)
+                        } else {
+                            LyricsTranslationRepository.translateToPersian(sourceText)
+                        }
+                        when (val translation = translationResult) {
                             is LyricsTranslationResult.Translated -> {
                                 if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
                                 translatedLyrics.value = translation.text
@@ -948,9 +955,11 @@ class MainActivity : ComponentActivity() {
         val trackId = mediaItem.mediaId.toLongOrNull() ?: return
         val track = tracks.firstOrNull { it.id == trackId } ?: return
         val record = lyricsRecord.value ?: return
-        val sourceText = record.syncedLyrics?.let { synced ->
-            parseTimedLyrics(synced).joinToString("\n") { it.text }
-        }?.takeIf { it.isNotBlank() } ?: record.plainLyrics.orEmpty()
+        val timedSourceLines = record.syncedLyrics?.let { synced ->
+            parseTimedLyrics(synced).map { it.text }
+        }.orEmpty()
+        val sourceText = timedSourceLines.joinToString("\n")
+            .takeIf { it.isNotBlank() } ?: record.plainLyrics.orEmpty()
         if (sourceText.isBlank()) {
             translationMessage.value = "متنی برای ترجمه وجود ندارد."
             return
@@ -959,7 +968,11 @@ class MainActivity : ComponentActivity() {
         lyricsLookupJob?.cancel()
         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
         lyricsLookupJob = lifecycleScope.launch {
-            val result = LyricsTranslationRepository.translateToPersian(sourceText)
+            val result = if (timedSourceLines.isNotEmpty()) {
+                LyricsTranslationRepository.translateLinesToPersian(timedSourceLines)
+            } else {
+                LyricsTranslationRepository.translateToPersian(sourceText)
+            }
             if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
             val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
             val preferences = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
