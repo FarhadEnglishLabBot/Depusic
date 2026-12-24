@@ -3686,7 +3686,7 @@ private fun LyricsPanel(
                 TextButton(
                     onClick = {
                         val expectedLines = record?.syncedLyrics?.let { parseTimedLyrics(it).size } ?: 0
-                        val editedLines = editedTranslation.trim().split('\\n').size
+                        val editedLines = editedTranslation.trim().split('\n').size
                         if (expectedLines > 0 && editedLines != expectedLines) {
                             translationEditError = "برای حفظ هماهنگی، ترجمه باید دقیقاً $expectedLines سطر داشته باشد؛ اکنون $editedLines سطر دارد."
                         } else {
