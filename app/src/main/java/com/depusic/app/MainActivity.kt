@@ -481,6 +481,7 @@ class MainActivity : ComponentActivity() {
     private val currentTrackId = mutableStateOf<Long?>(null)
     private val lyricsRecord = mutableStateOf<LyricsRecord?>(null)
     private val lyricsMessage = mutableStateOf("Play a song to search for its lyrics.")
+    private val lyricsDisplayMode = mutableStateOf("three")
     private var lyricsLookupJob: Job? = null
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
@@ -652,6 +653,8 @@ class MainActivity : ComponentActivity() {
             .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF
         playbackSpeed.value = playbackPreferences.getFloat("playbackSpeed", 1f)
             .takeIf { it in listOf(0.75f, 1f, 1.25f, 1.5f, 2f) } ?: 1f
+        lyricsDisplayMode.value = playbackPreferences.getString("lyricsDisplayMode", "three")
+            ?.takeIf { it in setOf("three", "single", "full") } ?: "three"
         resumeSleepTimer()
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
@@ -715,6 +718,14 @@ class MainActivity : ComponentActivity() {
                 currentTrackId = currentTrackId.value,
                 lyricsRecord = lyricsRecord.value,
                 lyricsMessage = lyricsMessage.value,
+                lyricsDisplayMode = lyricsDisplayMode.value,
+                onLyricsDisplayModeChange = { mode ->
+                    if (mode in setOf("three", "single", "full")) {
+                        lyricsDisplayMode.value = mode
+                        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+                            .edit().putString("lyricsDisplayMode", mode).apply()
+                    }
+                },
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
                 shuffleEnabled = shuffleEnabled.value,
@@ -1509,6 +1520,8 @@ private fun DepusicApp(
     currentTrackId: Long?,
     lyricsRecord: LyricsRecord?,
     lyricsMessage: String,
+    lyricsDisplayMode: String,
+    onLyricsDisplayModeChange: (String) -> Unit,
     nowPlaying: String,
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
@@ -2951,7 +2964,9 @@ private fun DepusicApp(
                         LyricsPanel(
                             record = lyricsRecord,
                             message = lyricsMessage,
-                            positionMs = position
+                            positionMs = position,
+                            displayMode = lyricsDisplayMode,
+                            onDisplayModeChange = onLyricsDisplayModeChange
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3067,9 +3082,10 @@ private fun parseTimedLyrics(source: String): List<TimedLyricLine> {
 private fun LyricsPanel(
     record: LyricsRecord?,
     message: String,
-    positionMs: Long
+    positionMs: Long,
+    displayMode: String,
+    onDisplayModeChange: (String) -> Unit
 ) {
-    var expanded by remember(record?.trackName, record?.artistName) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Color(0xFF20201C),
@@ -3082,13 +3098,17 @@ private fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("LYRICS", color = Gold, fontSize = 10.sp, letterSpacing = 1.3.sp)
-                if (record != null) {
-                    Text(
-                        if (expanded) "Show less" else "Full lyrics",
-                        color = Gold,
-                        fontSize = 10.sp,
-                        modifier = Modifier.clickable { expanded = !expanded }.padding(4.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("three" to "3 lines", "single" to "1 line", "full" to "Full")
+                        .forEach { (mode, label) ->
+                            Text(
+                                label,
+                                color = if (displayMode == mode) Gold else Muted,
+                                fontSize = 9.sp,
+                                fontWeight = if (displayMode == mode) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.clickable { onDisplayModeChange(mode) }.padding(3.dp)
+                            )
+                        }
                 }
             }
             if (record == null) {
@@ -3104,8 +3124,11 @@ private fun LyricsPanel(
                 } else if (timedLines.isNotEmpty()) {
                     val activeIndex = timedLines.indexOfLast { it.timeMs <= positionMs }
                         .coerceAtLeast(0)
-                    val visibleLines = if (expanded) timedLines.indices.toList()
-                        else (activeIndex - 1..activeIndex + 1).filter { it in timedLines.indices }
+                    val visibleLines = when (displayMode) {
+                        "single" -> listOf(activeIndex).filter { it in timedLines.indices }
+                        "full" -> timedLines.indices.toList()
+                        else -> (activeIndex - 1..activeIndex + 1).filter { it in timedLines.indices }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         visibleLines.forEach { index ->
                             Text(
@@ -3119,19 +3142,15 @@ private fun LyricsPanel(
                     }
                 } else {
                     Text(
-                        if (expanded) plainText else plainText.lineSequence().take(3).joinToString("\n"),
+                        when (displayMode) {
+                            "single" -> plainText.lineSequence().firstOrNull().orEmpty()
+                            "full" -> plainText
+                            else -> plainText.lineSequence().take(3).joinToString("\n")
+                        },
                         color = MainText,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
                     )
-                    if (!expanded && plainText.lineSequence().count() > 3) {
-                        Text(
-                            "More lyrics available",
-                            color = Muted,
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
                 }
                 Text(
                     "${record.trackName} · ${record.artistName}",
