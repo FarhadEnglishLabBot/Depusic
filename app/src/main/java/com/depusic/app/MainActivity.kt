@@ -27,6 +27,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
@@ -58,12 +60,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -482,6 +486,8 @@ class MainActivity : ComponentActivity() {
     private val lyricsRecord = mutableStateOf<LyricsRecord?>(null)
     private val lyricsMessage = mutableStateOf("Play a song to search for its lyrics.")
     private val lyricsDisplayMode = mutableStateOf("three")
+    private val lyricsActiveColor = mutableStateOf(Color(0xFFE1C58B))
+    private val lyricsInactiveColor = mutableStateOf(Color(0xFFEEEAE1))
     private var lyricsLookupJob: Job? = null
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
@@ -655,6 +661,8 @@ class MainActivity : ComponentActivity() {
             .takeIf { it in listOf(0.75f, 1f, 1.25f, 1.5f, 2f) } ?: 1f
         lyricsDisplayMode.value = playbackPreferences.getString("lyricsDisplayMode", "three")
             ?.takeIf { it in setOf("three", "single", "full") } ?: "three"
+        lyricsActiveColor.value = Color(playbackPreferences.getInt("lyricsActiveColor", 0xFFE1C58B.toInt()))
+        lyricsInactiveColor.value = Color(playbackPreferences.getInt("lyricsInactiveColor", 0xFFEEEAE1.toInt()))
         resumeSleepTimer()
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
@@ -725,6 +733,18 @@ class MainActivity : ComponentActivity() {
                         getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
                             .edit().putString("lyricsDisplayMode", mode).apply()
                     }
+                },
+                lyricsActiveColor = lyricsActiveColor.value,
+                lyricsInactiveColor = lyricsInactiveColor.value,
+                onLyricsActiveColorChange = { color ->
+                    lyricsActiveColor.value = color
+                    getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+                        .edit().putInt("lyricsActiveColor", color.toArgb()).apply()
+                },
+                onLyricsInactiveColorChange = { color ->
+                    lyricsInactiveColor.value = color
+                    getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+                        .edit().putInt("lyricsInactiveColor", color.toArgb()).apply()
                 },
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
@@ -1522,6 +1542,10 @@ private fun DepusicApp(
     lyricsMessage: String,
     lyricsDisplayMode: String,
     onLyricsDisplayModeChange: (String) -> Unit,
+    lyricsActiveColor: Color,
+    lyricsInactiveColor: Color,
+    onLyricsActiveColorChange: (Color) -> Unit,
+    onLyricsInactiveColorChange: (Color) -> Unit,
     nowPlaying: String,
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
@@ -1591,6 +1615,7 @@ private fun DepusicApp(
     var selectedFolderPath by remember { mutableStateOf("") }
     var selectedArtistAlbum by remember { mutableStateOf<String?>(null) }
     var artworkAlbum by remember { mutableStateOf<LocalTrack?>(null) }
+    var editingLyricsColor by remember { mutableStateOf<String?>(null) }
 
     val localArtworkPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -1807,6 +1832,18 @@ private fun DepusicApp(
                             TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") }
                         },
                         containerColor = Panel
+                    )
+                }
+                editingLyricsColor?.let { target ->
+                    LyricsColorPickerDialog(
+                        title = if (target == "active") "Active lyric color" else "Inactive lyric color",
+                        initialColor = if (target == "active") lyricsActiveColor else lyricsInactiveColor,
+                        onDismiss = { editingLyricsColor = null },
+                        onApply = { selectedColor ->
+                            if (target == "active") onLyricsActiveColorChange(selectedColor)
+                            else onLyricsInactiveColorChange(selectedColor)
+                            editingLyricsColor = null
+                        }
                     )
                 }
                 if (showRestoreBackupConfirm) {
@@ -2853,6 +2890,29 @@ private fun DepusicApp(
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
+                            Text("Lyrics appearance", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Choose separate colors for the current line and the other lyrics.", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Active line", color = MainText, fontSize = 12.sp)
+                                    Text("Preview", color = lyricsActiveColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    TextButton(onClick = { editingLyricsColor = "active" }) {
+                                        Text("Choose color", color = Gold)
+                                    }
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("Other lines", color = MainText, fontSize = 12.sp)
+                                    Text("Preview", color = lyricsInactiveColor, fontSize = 15.sp)
+                                    TextButton(onClick = { editingLyricsColor = "inactive" }) {
+                                        Text("Choose color", color = Gold)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
                             Text("Sleep timer", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (sleepTimerRemainingSeconds > 0L)
@@ -2966,7 +3026,9 @@ private fun DepusicApp(
                             message = lyricsMessage,
                             positionMs = position,
                             displayMode = lyricsDisplayMode,
-                            onDisplayModeChange = onLyricsDisplayModeChange
+                            onDisplayModeChange = onLyricsDisplayModeChange,
+                            activeColor = lyricsActiveColor,
+                            inactiveColor = lyricsInactiveColor
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3079,12 +3141,79 @@ private fun parseTimedLyrics(source: String): List<TimedLyricLine> {
 }
 
 @Composable
+private fun LyricsColorPickerDialog(
+    title: String,
+    initialColor: Color,
+    onDismiss: () -> Unit,
+    onApply: (Color) -> Unit
+) {
+    val initialHsv = remember(initialColor) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(initialColor.toArgb(), it) }
+    }
+    var hue by remember(initialColor) { mutableStateOf(initialHsv[0]) }
+    var saturation by remember(initialColor) { mutableStateOf(initialHsv[1].coerceIn(0.15f, 1f)) }
+    val previewColor = Color.hsv(hue, saturation, initialHsv[2].coerceIn(0.55f, 1f))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = MainText) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    color = previewColor,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Aa  Lyric preview", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text("Color spectrum", color = MainText, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    (0..23).forEach { step ->
+                        val swatchHue = step * 15f
+                        Box(
+                            modifier = Modifier
+                                .size(25.dp)
+                                .background(Color.hsv(swatchHue, saturation, initialHsv[2].coerceIn(0.55f, 1f)), CircleShape)
+                                .clickable { hue = swatchHue }
+                        )
+                    }
+                }
+                Text("Hue · " + hue.toInt() + "°", color = Muted, fontSize = 11.sp)
+                Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+                Text("Color intensity · " + (saturation * 100).toInt() + "%", color = Muted, fontSize = 11.sp)
+                Slider(
+                    value = saturation,
+                    onValueChange = { saturation = it },
+                    valueRange = 0.15f..1f
+                )
+                Text("Lower intensity makes the color softer; higher intensity makes it more vivid.", color = Muted, fontSize = 10.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(previewColor) }) { Text("Apply", color = Gold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) }
+        },
+        containerColor = Panel
+    )
+}
+
+@Composable
 private fun LyricsPanel(
     record: LyricsRecord?,
     message: String,
     positionMs: Long,
     displayMode: String,
-    onDisplayModeChange: (String) -> Unit
+    onDisplayModeChange: (String) -> Unit,
+    activeColor: Color,
+    inactiveColor: Color
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -3133,7 +3262,7 @@ private fun LyricsPanel(
                         visibleLines.forEach { index ->
                             Text(
                                 timedLines[index].text,
-                                color = if (index == activeIndex) Gold else MainText,
+                                color = if (index == activeIndex) activeColor else inactiveColor,
                                 fontSize = if (index == activeIndex) 14.sp else 12.sp,
                                 fontWeight = if (index == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
                                 lineHeight = 18.sp
@@ -3147,7 +3276,7 @@ private fun LyricsPanel(
                             "full" -> plainText
                             else -> plainText.lineSequence().take(3).joinToString("\n")
                         },
-                        color = MainText,
+                        color = inactiveColor,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
                     )
