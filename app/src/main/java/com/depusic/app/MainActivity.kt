@@ -865,7 +865,7 @@ class MainActivity : ComponentActivity() {
                     lyricsRecord.value = result.record
                     lyricsMessage.value = ""
                     val sourceText = result.record.syncedLyrics?.let { synced ->
-                        parseTimedLyrics(synced).joinToString("\\n") { it.text }
+                        parseTimedLyrics(synced).joinToString("\n") { it.text }
                     }?.takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
                     if (sourceText.isNotBlank()) {
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
@@ -3381,6 +3381,86 @@ private fun LyricsPanel(
                             )
                         }
                     }
+                }
+                if (!translatedText.isNullOrBlank()) {
+                    val translatedLines = translatedText.split('\n')
+                    val alignedToTimedLyrics = timedLines.isNotEmpty() &&
+                        translatedLines.size == timedLines.size
+                    Text(
+                        "ترجمه فارسی",
+                        color = Gold,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                    )
+                    if (alignedToTimedLyrics) {
+                        val translationIndices = when (displayMode) {
+                            "single", "karaoke" -> listOf(
+                                timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+                            )
+                            "full" -> translatedLines.indices.toList()
+                            else -> {
+                                val active = timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+                                (active - 1..active + 1).filter { it in translatedLines.indices }
+                            }
+                        }
+                        if (displayMode == "full") {
+                            val translatedListState = rememberLazyListState()
+                            val activeTranslationIndex = timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+                            LaunchedEffect(record.trackName, activeTranslationIndex, displayMode) {
+                                translatedListState.animateScrollToItem((activeTranslationIndex - 2).coerceAtLeast(0))
+                            }
+                            LazyColumn(
+                                state = translatedListState,
+                                modifier = Modifier.fillMaxWidth().height(170.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                itemsIndexed(translatedLines) { index, line ->
+                                    Text(
+                                        line,
+                                        color = if (index == activeTranslationIndex) activeColor else inactiveColor,
+                                        fontSize = if (index == activeTranslationIndex) 13.sp else 11.sp,
+                                        fontWeight = if (index == activeTranslationIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                        lineHeight = 19.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                translationIndices.forEach { index ->
+                                    Text(
+                                        translatedLines.getOrElse(index) { "" },
+                                        color = if (index == timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)) activeColor else inactiveColor,
+                                        fontSize = 12.sp,
+                                        lineHeight = 19.sp,
+                                        fontWeight = if (index == timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            translatedText,
+                            color = inactiveColor,
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp
+                        )
+                        if (timedLines.isNotEmpty()) {
+                            Text(
+                                "زمان‌بندی ترجمه با سطرهای اصلی تطبیق نداشت؛ ترجمه جداگانه نمایش داده می‌شود.",
+                                color = Muted,
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                } else if (translationMessage.isNotBlank()) {
+                    Text(
+                        translationMessage,
+                        color = Muted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
                 Text(
                     "${record.trackName} · ${record.artistName}",
