@@ -1337,6 +1337,7 @@ private fun DepusicApp(
     var showMissingFiles by remember { mutableStateOf(false) }
     var showPotentialDuplicates by remember { mutableStateOf(false) }
     var showHiddenTracks by remember { mutableStateOf(false) }
+    var showRestoreBackupConfirm by remember { mutableStateOf(false) }
     var libraryQuery by remember { mutableStateOf("") }
     var librarySort by remember { mutableStateOf(0) }
     var artistViewMode by remember { mutableStateOf(0) }
@@ -1559,6 +1560,30 @@ private fun DepusicApp(
                         },
                         dismissButton = {
                             TextButton(onClick = { showCreatePlaylist = false }) { Text("Cancel") }
+                        },
+                        containerColor = Panel
+                    )
+                }
+                if (showRestoreBackupConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showRestoreBackupConfirm = false },
+                        title = { Text("Replace saved data?", color = MainText) },
+                        text = {
+                            Text(
+                                "Restoring a backup replaces the current favorites, playlists, hidden-track list and missing-file records on this device. This cannot be undone from Depusic. Continue only if you trust this backup.",
+                                color = Muted
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showRestoreBackupConfirm = false
+                                onRestoreBackup()
+                            }) { Text("Choose backup", color = Gold) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showRestoreBackupConfirm = false }) {
+                                Text("Cancel", color = MainText)
+                            }
                         },
                         containerColor = Panel
                     )
@@ -2543,7 +2568,7 @@ private fun DepusicApp(
                                 Button(onClick = onCreateBackup, modifier = Modifier.weight(1f)) {
                                     Text("Create backup")
                                 }
-                                Button(onClick = onRestoreBackup, modifier = Modifier.weight(1f)) {
+                                Button(onClick = { showRestoreBackupConfirm = true }, modifier = Modifier.weight(1f)) {
                                     Text("Restore backup")
                                 }
                             }
