@@ -3365,6 +3365,7 @@ private fun LyricsPanel(
 ) {
     var showTranslationEditor by remember(record?.trackName, record?.artistName) { mutableStateOf(false) }
     var editedTranslation by remember(translatedText) { mutableStateOf(translatedText.orEmpty()) }
+    var translationEditError by remember(translatedText) { mutableStateOf<String?>(null) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Color(0xFF20201C),
@@ -3668,18 +3669,30 @@ private fun LyricsPanel(
                     )
                     OutlinedTextField(
                         value = editedTranslation,
-                        onValueChange = { editedTranslation = it },
+                        onValueChange = {
+                            editedTranslation = it
+                            translationEditError = null
+                        },
                         modifier = Modifier.fillMaxWidth().height(260.dp),
                         minLines = 6,
                         maxLines = 12
                     )
+                    translationEditError?.let { error ->
+                        Text(error, color = Color(0xFFE0A070), fontSize = 10.sp)
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onSaveTranslation(editedTranslation.trim())
-                        showTranslationEditor = false
+                        val expectedLines = record?.syncedLyrics?.let { parseTimedLyrics(it).size } ?: 0
+                        val editedLines = editedTranslation.trim().split('\\n').size
+                        if (expectedLines > 0 && editedLines != expectedLines) {
+                            translationEditError = "برای حفظ هماهنگی، ترجمه باید دقیقاً $expectedLines سطر داشته باشد؛ اکنون $editedLines سطر دارد."
+                        } else {
+                            onSaveTranslation(editedTranslation.trim())
+                            showTranslationEditor = false
+                        }
                     },
                     enabled = editedTranslation.isNotBlank()
                 ) { Text("ذخیره", color = Gold) }
