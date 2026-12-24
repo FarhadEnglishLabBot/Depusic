@@ -479,6 +479,9 @@ class MainActivity : ComponentActivity() {
     private val playlists = mutableStateListOf<SavedPlaylist>()
     private val favorites = mutableStateListOf<Long>()
     private val currentTrackId = mutableStateOf<Long?>(null)
+    private val lyricsRecord = mutableStateOf<LyricsRecord?>(null)
+    private val lyricsMessage = mutableStateOf("Play a song to search for its lyrics.")
+    private var lyricsLookupJob: Job? = null
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
     private val isPlaying = mutableStateOf(false)
@@ -622,6 +625,7 @@ class MainActivity : ComponentActivity() {
             val controller = mediaController
             nowPlaying.value = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
             currentTrackId.value = mediaItem?.mediaId?.toLongOrNull()
+            loadLyricsForMediaItem(mediaItem)
             currentQueueIndex.value = controller?.currentMediaItemIndex ?: -1
             isPlaying.value = controller?.isPlaying == true
             currentPosition.value = controller?.currentPosition ?: 0L
@@ -709,6 +713,8 @@ class MainActivity : ComponentActivity() {
                 playlists = playlists,
                 favorites = favorites,
                 currentTrackId = currentTrackId.value,
+                lyricsRecord = lyricsRecord.value,
+                lyricsMessage = lyricsMessage.value,
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
                 shuffleEnabled = shuffleEnabled.value,
@@ -791,6 +797,43 @@ class MainActivity : ComponentActivity() {
             lastLibraryScanAt > 0L && now - lastLibraryScanAt >= 5000L
         ) {
             loadLocalTracks()
+        }
+    }
+
+    private fun loadLyricsForMediaItem(mediaItem: MediaItem?) {
+        lyricsLookupJob?.cancel()
+        lyricsRecord.value = null
+        if (mediaItem == null) {
+            lyricsMessage.value = "Play a song to search for its lyrics."
+            return
+        }
+        val trackId = mediaItem.mediaId.toLongOrNull()
+        val track = tracks.firstOrNull { it.id == trackId }
+        if (track == null) {
+            lyricsMessage.value = "Lyrics are unavailable for this track."
+            return
+        }
+        lyricsMessage.value = "Searching for lyrics…"
+        lyricsLookupJob = lifecycleScope.launch {
+            val result = LyricsRepository.findLyrics(
+                trackName = track.title,
+                artistName = track.artist,
+                albumName = track.album,
+                durationMs = track.duration
+            )
+            if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
+            when (result) {
+                is LyricsLookupResult.Found -> {
+                    lyricsRecord.value = result.record
+                    lyricsMessage.value = ""
+                }
+                LyricsLookupResult.NotFound ->
+                    lyricsMessage.value = "No lyrics found for this track."
+                LyricsLookupResult.Instrumental ->
+                    lyricsMessage.value = "This track is marked as instrumental."
+                is LyricsLookupResult.Failed ->
+                    lyricsMessage.value = result.message
+            }
         }
     }
 
@@ -1464,6 +1507,8 @@ private fun DepusicApp(
     playlists: List<SavedPlaylist>,
     favorites: List<Long>,
     currentTrackId: Long?,
+    lyricsRecord: LyricsRecord?,
+    lyricsMessage: String,
     nowPlaying: String,
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
@@ -2903,6 +2948,11 @@ private fun DepusicApp(
                             Text(formatTime(position), color = Muted, fontSize = 10.sp)
                             Text(formatTime(duration), color = Muted, fontSize = 10.sp)
                         }
+                        LyricsPanel(
+                            record = lyricsRecord,
+                            message = lyricsMessage,
+                            positionMs = position
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2991,6 +3041,104 @@ private fun DepusicApp(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private data class TimedLyricLine(val timeMs: Long, val text: String)
+
+private fun parseTimedLyrics(source: String): List<TimedLyricLine> {
+    val timestampPattern = Regex("""\[(\d{2}):(\d{2})(?:\.(\d{1,3}))?]""")
+    return source.lineSequence().flatMap { line ->
+        val matches = timestampPattern.findAll(line).toList()
+        val text = timestampPattern.replace(line, "").trim()
+        if (matches.isEmpty() || text.isBlank()) emptySequence()
+        else matches.asSequence().map { match ->
+            val minutes = match.groupValues[1].toLongOrNull() ?: 0L
+            val seconds = match.groupValues[2].toLongOrNull() ?: 0L
+            val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            TimedLyricLine((minutes * 60L + seconds) * 1000L + fraction, text)
+        }
+    }.sortedBy { it.timeMs }.toList()
+}
+
+@Composable
+private fun LyricsPanel(
+    record: LyricsRecord?,
+    message: String,
+    positionMs: Long
+) {
+    var expanded by remember(record?.trackName, record?.artistName) { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFF20201C),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("LYRICS", color = Gold, fontSize = 10.sp, letterSpacing = 1.3.sp)
+                if (record != null) {
+                    Text(
+                        if (expanded) "Show less" else "Full lyrics",
+                        color = Gold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.clickable { expanded = !expanded }.padding(4.dp)
+                    )
+                }
+            }
+            if (record == null) {
+                Text(message, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+            } else {
+                val timedLines = remember(record.syncedLyrics) {
+                    record.syncedLyrics?.let { parseTimedLyrics(it) }.orEmpty()
+                }
+                val plainText = record.plainLyrics?.takeIf { it.isNotBlank() }
+                    ?: timedLines.joinToString("\n") { it.text }
+                if (record.instrumental && plainText.isBlank()) {
+                    Text("Instrumental track", color = Muted, fontSize = 12.sp)
+                } else if (timedLines.isNotEmpty()) {
+                    val activeIndex = timedLines.indexOfLast { it.timeMs <= positionMs }
+                        .coerceAtLeast(0)
+                    val visibleLines = if (expanded) timedLines.indices.toList()
+                        else (activeIndex - 1..activeIndex + 1).filter { it in timedLines.indices }
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        visibleLines.forEach { index ->
+                            Text(
+                                timedLines[index].text,
+                                color = if (index == activeIndex) Gold else MainText,
+                                fontSize = if (index == activeIndex) 14.sp else 12.sp,
+                                fontWeight = if (index == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        if (expanded) plainText else plainText.lineSequence().take(3).joinToString("\n"),
+                        color = MainText,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                    if (!expanded && plainText.lineSequence().count() > 3) {
+                        Text(
+                            "More lyrics available",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+                Text(
+                    "${record.trackName} · ${record.artistName}",
+                    color = Muted,
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
     }
