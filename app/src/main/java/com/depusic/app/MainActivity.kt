@@ -661,7 +661,7 @@ class MainActivity : ComponentActivity() {
         playbackSpeed.value = playbackPreferences.getFloat("playbackSpeed", 1f)
             .takeIf { it in listOf(0.75f, 1f, 1.25f, 1.5f, 2f) } ?: 1f
         lyricsDisplayMode.value = playbackPreferences.getString("lyricsDisplayMode", "three")
-            ?.takeIf { it in setOf("three", "single", "full") } ?: "three"
+            ?.takeIf { it in setOf("three", "single", "full", "karaoke") } ?: "three"
         lyricsActiveColor.value = Color(playbackPreferences.getInt("lyricsActiveColor", 0xFFE1C58B.toInt()))
         lyricsInactiveColor.value = Color(playbackPreferences.getInt("lyricsInactiveColor", 0xFFEEEAE1.toInt()))
         resumeSleepTimer()
@@ -729,7 +729,7 @@ class MainActivity : ComponentActivity() {
                 lyricsMessage = lyricsMessage.value,
                 lyricsDisplayMode = lyricsDisplayMode.value,
                 onLyricsDisplayModeChange = { mode ->
-                    if (mode in setOf("three", "single", "full")) {
+                    if (mode in setOf("three", "single", "full", "karaoke")) {
                         lyricsDisplayMode.value = mode
                         getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
                             .edit().putString("lyricsDisplayMode", mode).apply()
@@ -3235,9 +3235,16 @@ private fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("LYRICS", color = Gold, fontSize = 10.sp, letterSpacing = 1.3.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("three" to "3 lines", "single" to "1 line", "full" to "Full")
-                        .forEach { (mode, label) ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "three" to "3 lines",
+                        "single" to "1 line",
+                        "full" to "Full",
+                        "karaoke" to "Karaoke"
+                    ).forEach { (mode, label) ->
                             Text(
                                 label,
                                 color = if (displayMode == mode) Gold else Muted,
@@ -3266,7 +3273,32 @@ private fun LyricsPanel(
                         "full" -> timedLines.indices.toList()
                         else -> (activeIndex - 1..activeIndex + 1).filter { it in timedLines.indices }
                     }
-                    if (displayMode == "full") {
+                    if (displayMode == "karaoke") {
+                        val line = timedLines[activeIndex]
+                        val nextTimeMs = timedLines.getOrNull(activeIndex + 1)?.timeMs
+                            ?: (line.timeMs + 4000L)
+                        val lineDurationMs = (nextTimeMs - line.timeMs).coerceAtLeast(1000L)
+                        val progress = (
+                            (positionMs - line.timeMs).toFloat() / lineDurationMs.toFloat()
+                        ).coerceIn(0f, 1f)
+                        val revealedChars = (line.text.length * progress)
+                            .toInt().coerceIn(0, line.text.length)
+                        val karaokeText = androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = activeColor))
+                            append(line.text.take(revealedChars))
+                            pop()
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = inactiveColor))
+                            append(line.text.drop(revealedChars))
+                            pop()
+                        }
+                        Text(
+                            karaokeText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 24.sp,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                        )
+                    } else if (displayMode == "full") {
                         val lyricsListState = rememberLazyListState()
                         LaunchedEffect(record.trackName, activeIndex, displayMode) {
                             if (timedLines.isNotEmpty()) {
@@ -3303,16 +3335,25 @@ private fun LyricsPanel(
                         }
                     }
                 } else {
-                    Text(
-                        when (displayMode) {
-                            "single" -> plainText.lineSequence().firstOrNull().orEmpty()
-                            "full" -> plainText
-                            else -> plainText.lineSequence().take(3).joinToString("\n")
-                        },
-                        color = inactiveColor,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            when (displayMode) {
+                                "single" -> plainText.lineSequence().firstOrNull().orEmpty()
+                                "full", "karaoke" -> plainText
+                                else -> plainText.lineSequence().take(3).joinToString("\n")
+                            },
+                            color = inactiveColor,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+                        if (displayMode == "karaoke") {
+                            Text(
+                                "Karaoke mode requires synchronized lyrics.",
+                                color = Muted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
                 Text(
                     "${record.trackName} · ${record.artistName}",
