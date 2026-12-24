@@ -1,0 +1,235 @@
+package com.depusic.app
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URLEncoder
+import java.net.URL
+import java.nio.charset.StandardCharsets
+
+internal sealed interface LyricsTranslationResult {
+    data class Translated(
+        val text: String,
+        val sourceLanguage: String?
+    ) : LyricsTranslationResult
+
+    data object EmptyInput : LyricsTranslationResult
+
+    data class Failed(
+        val message: String,
+        val retryAfterSeconds: Long? = null
+    ) : LyricsTranslationResult
+}
+
+/**
+ * Translates lyric text while preserving line breaks so translated lines can
+ * remain associated with their original lyric lines in every display mode.
+ *
+ * The Google web translation endpoint used here is an unofficial endpoint;
+ * callers must handle failures and must never treat a missing result as a
+ * valid translation.
+ */
+internal object LyricsTranslationRepository {
+    private const val BASE_URL = "https://translate.googleapis.com/translate_a/single"
+    private const val TARGET_LANGUAGE = "fa"
+    private const val MAX_INPUT_CHARS = 50_000
+    private const val MAX_CHUNK_CHARS = 3_000
+
+    suspend fun translateToPersian(
+        lyrics: String,
+        targetLanguage: String = TARGET_LANGUAGE
+    ): LyricsTranslationResult = withContext(Dispatchers.IO) {
+        val normalized = lyrics.replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (normalized.isBlank()) return@withContext LyricsTranslationResult.EmptyInput
+        if (normalized.length > MAX_INPUT_CHARS) {
+            return@withContext LyricsTranslationResult.Failed(
+                "Lyrics are too long to translate safely."
+            )
+        }
+        if (!targetLanguage.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))) {
+            return@withContext LyricsTranslationResult.Failed(
+                "The requested translation language is not supported."
+            )
+        }
+
+        val chunks = splitPreservingLines(normalized, MAX_CHUNK_CHARS)
+        val translatedChunks = ArrayList<String>(chunks.size)
+        var detectedLanguage: String? = null
+
+        for (chunk in chunks) {
+            val result = translateChunk(chunk, targetLanguage)
+            when (result) {
+                is ChunkResult.Success -> {
+                    translatedChunks += result.text
+                    if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
+                }
+                is ChunkResult.Failure -> {
+                    return@withContext LyricsTranslationResult.Failed(
+                        result.message,
+                        result.retryAfterSeconds
+                    )
+                }
+            }
+        }
+
+        val translated = translatedChunks.joinToString("\n").trim()
+        if (translated.isBlank()) {
+            LyricsTranslationResult.Failed("The translation service returned an empty result.")
+        } else {
+            LyricsTranslationResult.Translated(translated, detectedLanguage)
+        }
+    }
+
+    /**
+     * Translates synchronized lyric lines independently so each result keeps
+     * the exact index of its source timestamp. Blank source lines are retained.
+     * The cap prevents unexpectedly large songs from generating excessive requests.
+     */
+    suspend fun translateLinesToPersian(
+        lines: List<String>,
+        targetLanguage: String = TARGET_LANGUAGE
+    ): LyricsTranslationResult = withContext(Dispatchers.IO) {
+        if (lines.isEmpty() || lines.all { it.isBlank() }) {
+            return@withContext LyricsTranslationResult.EmptyInput
+        }
+        if (lines.size > 160 || lines.sumOf { it.length } > MAX_INPUT_CHARS) {
+            return@withContext LyricsTranslationResult.Failed(
+                "There are too many lyric lines to translate while preserving synchronization."
+            )
+        }
+        if (!targetLanguage.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))) {
+            return@withContext LyricsTranslationResult.Failed(
+                "The requested translation language is not supported."
+            )
+        }
+
+        val translatedLines = ArrayList<String>(lines.size)
+        var detectedLanguage: String? = null
+        for (line in lines) {
+            if (line.isBlank()) {
+                translatedLines += ""
+                continue
+            }
+            when (val result = translateChunk(line, targetLanguage)) {
+                is ChunkResult.Success -> {
+                    translatedLines += result.text.replace('\n', ' ').replace('\r', ' ').trim()
+                    if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
+                }
+                is ChunkResult.Failure -> {
+                    return@withContext LyricsTranslationResult.Failed(
+                        result.message,
+                        result.retryAfterSeconds
+                    )
+                }
+            }
+        }
+
+        val translated = translatedLines.joinToString("\\n")
+        if (translated.isBlank()) {
+            LyricsTranslationResult.Failed("The translation service returned an empty result.")
+        } else {
+            LyricsTranslationResult.Translated(translated, detectedLanguage)
+        }
+    }
+
+    private sealed interface ChunkResult {
+        data class Success(val text: String, val sourceLanguage: String?) : ChunkResult
+        data class Failure(val message: String, val retryAfterSeconds: Long? = null) : ChunkResult
+    }
+
+    private fun translateChunk(text: String, targetLanguage: String): ChunkResult {
+        var connection: HttpURLConnection? = null
+        return try {
+            val query = buildString {
+                append("client=gtx&sl=auto&tl=")
+                append(encode(targetLanguage))
+                append("&dt=t&q=")
+                append(encode(text))
+            }
+            connection = (URL("$BASE_URL?$query").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "Depusic/1.0.0")
+            }
+
+            val code = connection.responseCode
+            if (code == 429) {
+                return ChunkResult.Failure(
+                    "The translation service is rate-limiting requests. Please try again later.",
+                    connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1L, 300L)
+                )
+            }
+            if (code !in 200..299) {
+                return ChunkResult.Failure("Translation service returned HTTP $code.")
+            }
+            val contentType = connection.contentType.orEmpty()
+            if (!contentType.contains("json", ignoreCase = true)) {
+                return ChunkResult.Failure("Translation service returned an unexpected response.")
+            }
+
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use {
+                val textBody = it.readText()
+                if (textBody.length > 1_000_000) {
+                    return ChunkResult.Failure("Translation response was too large.")
+                }
+                textBody
+            }
+            val root = JSONArray(body)
+            val segments = root.optJSONArray(0)
+                ?: return ChunkResult.Failure("Translation response did not contain translated text.")
+            val translated = buildString {
+                for (index in 0 until segments.length()) {
+                    val segment = segments.optJSONArray(index) ?: continue
+                    val value = segment.optString(0)
+                    if (value != "null") append(value)
+                }
+            }.trim()
+            if (translated.isBlank()) {
+                return ChunkResult.Failure("Translation service returned an empty result.")
+            }
+            ChunkResult.Success(translated, root.optString(2).takeUnless {
+                it.isBlank() || it == "null"
+            })
+        } catch (_: java.net.SocketTimeoutException) {
+            ChunkResult.Failure("Translation request timed out. Check your connection and retry.")
+        } catch (_: java.io.IOException) {
+            ChunkResult.Failure("Could not connect to the translation service.")
+        } catch (_: Exception) {
+            ChunkResult.Failure("Could not read the translation response.")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun splitPreservingLines(text: String, maxChars: Int): List<String> {
+        val result = ArrayList<String>()
+        val current = StringBuilder()
+        for (line in text.split('\n')) {
+            var remaining = line
+            while (remaining.length > maxChars) {
+                val splitAt = remaining.lastIndexOf(' ', maxChars).takeIf { it > 0 } ?: maxChars
+                if (current.isNotEmpty()) {
+                    result += current.toString()
+                    current.setLength(0)
+                }
+                result += remaining.substring(0, splitAt)
+                remaining = remaining.substring(splitAt).trimStart()
+            }
+            val required = remaining.length + if (current.isEmpty()) 0 else 1
+            if (current.length + required > maxChars && current.isNotEmpty()) {
+                result += current.toString()
+                current.setLength(0)
+            }
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(remaining)
+        }
+        if (current.isNotEmpty()) result += current.toString()
+        return result
+    }
+
+    private fun encode(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+}
