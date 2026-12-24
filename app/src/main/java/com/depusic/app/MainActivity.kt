@@ -672,10 +672,6 @@ class MainActivity : ComponentActivity() {
         lyricsInactiveColor.value = Color(playbackPreferences.getInt("lyricsInactiveColor", 0xFFEEEAE1.toInt()))
         resumeSleepTimer()
         connectPlaybackService()
-        playlists.addAll(PlaylistStore(this).load())
-        favorites.addAll(FavoritesStore(this).load())
-        missingTracks.addAll(MissingTrackStore.load(this))
-        hiddenTrackUris.addAll(HiddenTrackStore.load(this).sorted())
 
         val permission = audioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
@@ -837,6 +833,18 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // Defer saved collection reads until after the first UI frame.
+        lifecycleScope.launch {
+            val loadedPlaylists = withContext(Dispatchers.IO) { PlaylistStore(this@MainActivity).load() }
+            playlists.addAll(loadedPlaylists)
+            val loadedFavorites = withContext(Dispatchers.IO) { FavoritesStore(this@MainActivity).load() }
+            favorites.addAll(loadedFavorites)
+            val loadedMissing = withContext(Dispatchers.IO) { MissingTrackStore.load(this@MainActivity) }
+            missingTracks.addAll(loadedMissing)
+            val loadedHidden = withContext(Dispatchers.IO) { HiddenTrackStore.load(this@MainActivity).sorted() }
+            hiddenTrackUris.addAll(loadedHidden)
+        }
+
         lifecycleScope.launch {
             while (true) {
                 val controller = mediaController
@@ -907,19 +915,32 @@ class MainActivity : ComponentActivity() {
                     if (sourceText.isNotBlank()) {
                         val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+                        val expectedTimedLineCount = timedSourceLines.size
                         val manualTranslation = translationPrefs.getString("manual_$cacheKey", null)
-                        if (!manualTranslation.isNullOrBlank()) {
-                            translatedLyrics.value = manualTranslation
+                        val manualTranslationValid = !manualTranslation.isNullOrBlank() &&
+                            (expectedTimedLineCount == 0 ||
+                                manualTranslation.replace("\r\n", "\n").replace('\r', '\n')
+                                    .split('\n').size == expectedTimedLineCount)
+                        if (manualTranslationValid) {
+                            translatedLyrics.value = manualTranslation.orEmpty()
                             translatedLyricsIsManual.value = true
                             translationMessage.value = ""
                             return@launch
                         }
                         val cachedTranslation = translationPrefs.getString(cacheKey, null)
-                        if (!cachedTranslation.isNullOrBlank()) {
-                            translatedLyrics.value = cachedTranslation
+                        val cachedTranslationValid = !cachedTranslation.isNullOrBlank() &&
+                            (expectedTimedLineCount == 0 ||
+                                cachedTranslation.replace("\r\n", "\n").replace('\r', '\n')
+                                    .split('\n').size == expectedTimedLineCount)
+                        if (cachedTranslationValid) {
+                            translatedLyrics.value = cachedTranslation.orEmpty()
                             translatedLyricsIsManual.value = false
                             translationMessage.value = ""
                             return@launch
+                        }
+                        if (!cachedTranslation.isNullOrBlank()) {
+                            // Remove invalid automatic cache data; retain manual edits for recovery.
+                            translationPrefs.edit().remove(cacheKey).apply()
                         }
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
                         val translationResult = if (timedSourceLines.isNotEmpty()) {
