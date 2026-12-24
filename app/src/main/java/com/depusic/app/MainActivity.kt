@@ -164,6 +164,9 @@ private data class ExactDuplicateScanResult(
     val unreadableCount: Int
 )
 
+private fun lyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
+    "track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
+
 private fun findExactDuplicateGroups(
     context: Context,
     candidateGroups: List<List<LocalTrack>>
@@ -486,6 +489,7 @@ class MainActivity : ComponentActivity() {
     private val currentTrackId = mutableStateOf<Long?>(null)
     private val lyricsRecord = mutableStateOf<LyricsRecord?>(null)
     private val translatedLyrics = mutableStateOf<String?>(null)
+    private val translatedLyricsIsManual = mutableStateOf(false)
     private val translationMessage = mutableStateOf("")
     private val lyricsMessage = mutableStateOf("Play a song to search for its lyrics.")
     private val lyricsDisplayMode = mutableStateOf("three")
@@ -733,6 +737,35 @@ class MainActivity : ComponentActivity() {
                 onRetryTranslation = {
                     mediaController?.currentMediaItem?.let { loadLyricsForMediaItem(it) }
                 },
+                translationIsManual = translatedLyricsIsManual.value,
+                onSaveTranslation = { editedText ->
+                    val trackId = mediaController?.currentMediaItem?.mediaId?.toLongOrNull()
+                    val record = lyricsRecord.value
+                    val sourceText = record?.syncedLyrics?.let { synced ->
+                        parseTimedLyrics(synced).joinToString("\n") { it.text }
+                    }?.takeIf { it.isNotBlank() } ?: record?.plainLyrics.orEmpty()
+                    if (trackId != null && sourceText.isNotBlank() && editedText.isNotBlank()) {
+                        val key = lyricsTranslationCacheKey(trackId, sourceText)
+                        getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+                            .edit().putString("manual_$key", editedText).apply()
+                        translatedLyrics.value = editedText
+                        translatedLyricsIsManual.value = true
+                    }
+                },
+                onResetTranslation = {
+                    val trackId = mediaController?.currentMediaItem?.mediaId?.toLongOrNull()
+                    val record = lyricsRecord.value
+                    val sourceText = record?.syncedLyrics?.let { synced ->
+                        parseTimedLyrics(synced).joinToString("\n") { it.text }
+                    }?.takeIf { it.isNotBlank() } ?: record?.plainLyrics.orEmpty()
+                    if (trackId != null && sourceText.isNotBlank()) {
+                        val key = lyricsTranslationCacheKey(trackId, sourceText)
+                        val prefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+                        prefs.edit().remove("manual_$key").apply()
+                        translatedLyrics.value = prefs.getString(key, null)
+                        translatedLyricsIsManual.value = false
+                    }
+                },
                 lyricsMessage = lyricsMessage.value,
                 lyricsDisplayMode = lyricsDisplayMode.value,
                 onLyricsDisplayModeChange = { mode ->
@@ -843,6 +876,7 @@ class MainActivity : ComponentActivity() {
         lyricsLookupJob?.cancel()
         lyricsRecord.value = null
         translatedLyrics.value = null
+        translatedLyricsIsManual.value = false
         translationMessage.value = ""
         if (mediaItem == null) {
             lyricsMessage.value = "Play a song to search for its lyrics."
@@ -871,11 +905,19 @@ class MainActivity : ComponentActivity() {
                         parseTimedLyrics(synced).joinToString("\n") { it.text }
                     }?.takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
                     if (sourceText.isNotBlank()) {
-                        val cacheKey = "track_${track.id}_${sourceText.hashCode().toUInt().toString(16)}"
+                        val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+                        val manualTranslation = translationPrefs.getString("manual_$cacheKey", null)
+                        if (!manualTranslation.isNullOrBlank()) {
+                            translatedLyrics.value = manualTranslation
+                            translatedLyricsIsManual.value = true
+                            translationMessage.value = ""
+                            return@launch
+                        }
                         val cachedTranslation = translationPrefs.getString(cacheKey, null)
                         if (!cachedTranslation.isNullOrBlank()) {
                             translatedLyrics.value = cachedTranslation
+                            translatedLyricsIsManual.value = false
                             translationMessage.value = ""
                             return@launch
                         }
@@ -884,6 +926,7 @@ class MainActivity : ComponentActivity() {
                             is LyricsTranslationResult.Translated -> {
                                 if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
                                 translatedLyrics.value = translation.text
+                                translatedLyricsIsManual.value = false
                                 translationPrefs.edit().putString(cacheKey, translation.text).apply()
                                 translationMessage.value = ""
                             }
@@ -1576,6 +1619,9 @@ private fun DepusicApp(
     translatedLyrics: String?,
     translationMessage: String,
     onRetryTranslation: () -> Unit,
+    translationIsManual: Boolean,
+    onSaveTranslation: (String) -> Unit,
+    onResetTranslation: () -> Unit,
     lyricsMessage: String,
     lyricsDisplayMode: String,
     onLyricsDisplayModeChange: (String) -> Unit,
@@ -3063,6 +3109,9 @@ private fun DepusicApp(
                             translatedText = translatedLyrics,
                             translationMessage = translationMessage,
                             onRetryTranslation = onRetryTranslation,
+                            translationIsManual = translationIsManual,
+                            onSaveTranslation = onSaveTranslation,
+                            onResetTranslation = onResetTranslation,
                             message = lyricsMessage,
                             positionMs = position,
                             displayMode = lyricsDisplayMode,
@@ -3258,6 +3307,9 @@ private fun LyricsPanel(
     translatedText: String?,
     translationMessage: String,
     onRetryTranslation: () -> Unit,
+    translationIsManual: Boolean,
+    onSaveTranslation: (String) -> Unit,
+    onResetTranslation: () -> Unit,
     message: String,
     positionMs: Long,
     displayMode: String,
@@ -3265,6 +3317,8 @@ private fun LyricsPanel(
     activeColor: Color,
     inactiveColor: Color
 ) {
+    var showTranslationEditor by remember(record?.trackName, record?.artistName) { mutableStateOf(false) }
+    var editedTranslation by remember(translatedText) { mutableStateOf(translatedText.orEmpty()) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Color(0xFF20201C),
@@ -3398,6 +3452,34 @@ private fun LyricsPanel(
                     }
                 }
                 if (!translatedText.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (translationIsManual) "ترجمهٔ ویرایش‌شده" else "ترجمهٔ خودکار",
+                            color = Muted,
+                            fontSize = 9.sp
+                        )
+                        Text(
+                            "ویرایش ترجمه",
+                            color = Gold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable {
+                                editedTranslation = translatedText
+                                showTranslationEditor = true
+                            }
+                        )
+                        if (translationIsManual) {
+                            Text(
+                                "بازگشت",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable(onClick = onResetTranslation)
+                            )
+                        }
+                    }
                     val translatedLines = translatedText.split('\n')
                     val alignedToTimedLyrics = timedLines.isNotEmpty() &&
                         translatedLines.size == timedLines.size
@@ -3526,6 +3608,43 @@ private fun LyricsPanel(
                 )
             }
         }
+    }
+    if (showTranslationEditor) {
+        AlertDialog(
+            onDismissRequest = { showTranslationEditor = false },
+            title = { Text("ویرایش ترجمهٔ فارسی", color = MainText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "ترجمه را طبیعی‌تر و متناسب با مفهوم آهنگ اصلاح کن. این نسخه فقط برای همین آهنگ ذخیره می‌شود.",
+                        color = Muted,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = editedTranslation,
+                        onValueChange = { editedTranslation = it },
+                        modifier = Modifier.fillMaxWidth().height(260.dp),
+                        minLines = 6,
+                        maxLines = 12
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveTranslation(editedTranslation.trim())
+                        showTranslationEditor = false
+                    },
+                    enabled = editedTranslation.isNotBlank()
+                ) { Text("ذخیره", color = Gold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTranslationEditor = false }) {
+                    Text("انصراف", color = Muted)
+                }
+            },
+            containerColor = Panel
+        )
     }
 }
 
