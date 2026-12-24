@@ -86,6 +86,11 @@ internal object LyricsTranslationRepository {
      * the exact index of its source timestamp. Blank source lines are retained.
      * The cap prevents unexpectedly large songs from generating excessive requests.
      */
+    /**
+     * Mirrors the web player's translation strategy: translate small groups
+     * of timestamped lines together, then validate that every source line has
+     * exactly one translated counterpart before returning aligned data.
+     */
     suspend fun translateLinesToPersian(
         lines: List<String>,
         targetLanguage: String = TARGET_LANGUAGE
@@ -106,14 +111,34 @@ internal object LyricsTranslationRepository {
 
         val translatedLines = ArrayList<String>(lines.size)
         var detectedLanguage: String? = null
-        for (line in lines) {
-            if (line.isBlank()) {
-                translatedLines += ""
+        for (startIndex in lines.indices step 8) {
+            val endIndex = minOf(startIndex + 8, lines.size)
+            val sourceChunk = lines.subList(startIndex, endIndex)
+            val nonBlankChunk = sourceChunk.mapIndexedNotNull { index, line ->
+                line.takeIf { it.isNotBlank() }?.let { index to it }
+            }
+            if (nonBlankChunk.isEmpty()) {
+                translatedLines.addAll(sourceChunk.map { "" })
                 continue
             }
-            when (val result = translateChunk(line, targetLanguage)) {
+
+            val result = translateChunk(nonBlankChunk.joinToString("\\n") { it.second }, targetLanguage)
+            when (result) {
                 is ChunkResult.Success -> {
-                    translatedLines += result.text.replace('\n', ' ').replace('\r', ' ').trim()
+                    val returnedLines = result.text
+                        .replace("\\r\\n", "\\n")
+                        .replace('\\r', '\\n')
+                        .split('\\n')
+                    if (returnedLines.size != nonBlankChunk.size) {
+                        return@withContext LyricsTranslationResult.Failed(
+                            "The translation service changed the lyric line structure; retry to preserve synchronization."
+                        )
+                    }
+                    val translatedChunk = MutableList(sourceChunk.size) { "" }
+                    nonBlankChunk.forEachIndexed { translatedIndex, sourcePair ->
+                        translatedChunk[sourcePair.first] = returnedLines[translatedIndex].trim()
+                    }
+                    translatedLines.addAll(translatedChunk)
                     if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
                 }
                 is ChunkResult.Failure -> {
@@ -125,11 +150,10 @@ internal object LyricsTranslationRepository {
             }
         }
 
-        val translated = translatedLines.joinToString("\\n")
-        if (translated.isBlank()) {
-            LyricsTranslationResult.Failed("The translation service returned an empty result.")
+        if (translatedLines.size != lines.size || translatedLines.all { it.isBlank() }) {
+            LyricsTranslationResult.Failed("Could not preserve one-to-one lyric translation alignment.")
         } else {
-            LyricsTranslationResult.Translated(translated, detectedLanguage)
+            LyricsTranslationResult.Translated(translatedLines.joinToString("\\n"), detectedLanguage)
         }
     }
 
