@@ -3153,7 +3153,8 @@ private fun LyricsColorPickerDialog(
     }
     var hue by remember(initialColor) { mutableStateOf(initialHsv[0]) }
     var saturation by remember(initialColor) { mutableStateOf(initialHsv[1].coerceIn(0.15f, 1f)) }
-    val previewColor = Color.hsv(hue, saturation, initialHsv[2].coerceIn(0.55f, 1f))
+    var brightness by remember(initialColor) { mutableStateOf(initialHsv[2].coerceIn(0.20f, 1f)) }
+    val previewColor = Color.hsv(hue, saturation, brightness)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3180,7 +3181,7 @@ private fun LyricsColorPickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(25.dp)
-                                .background(Color.hsv(swatchHue, saturation, initialHsv[2].coerceIn(0.55f, 1f)), CircleShape)
+                                .background(Color.hsv(swatchHue, saturation, brightness), CircleShape)
                                 .clickable { hue = swatchHue }
                         )
                     }
@@ -3193,7 +3194,13 @@ private fun LyricsColorPickerDialog(
                     onValueChange = { saturation = it },
                     valueRange = 0.15f..1f
                 )
-                Text("Lower intensity makes the color softer; higher intensity makes it more vivid.", color = Muted, fontSize = 10.sp)
+                Text("Brightness · " + (brightness * 100).toInt() + "%", color = Muted, fontSize = 11.sp)
+                Slider(
+                    value = brightness,
+                    onValueChange = { brightness = it },
+                    valueRange = 0.20f..1f
+                )
+                Text("Adjust intensity for vividness and brightness for darker or lighter shades.", color = Muted, fontSize = 10.sp)
             }
         },
         confirmButton = {
