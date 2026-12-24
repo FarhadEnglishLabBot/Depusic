@@ -1168,6 +1168,10 @@ class MainActivity : ComponentActivity() {
                 val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
                 var mediaStoreScanSucceeded = false
+                val existingTrackKeys = mutableSetOf<String>()
+                fun trackKey(folder: String, fileName: String): String =
+                    (folder.trim('/') + "/" + fileName.trim('/'))
+                        .lowercase().replace('\\', '/')
                 try {
                     val mediaCursor = contentResolver.query(collection, projection, selection, null, sort)
                         ?: return@withContext null
@@ -1180,8 +1184,15 @@ class MainActivity : ComponentActivity() {
                         val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
                         val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                         val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                        val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
 
                         while (cursor.moveToNext()) {
+                            existingTrackKeys.add(
+                                trackKey(
+                                    cursor.getString(folderCol).orEmpty(),
+                                    cursor.getString(displayNameCol).orEmpty()
+                                )
+                            )
                             val id = cursor.getLong(idCol)
                             val title = cursor.getString(titleCol) ?: "Unknown title"
                             val artist = cursor.getString(artistCol)
@@ -1207,25 +1218,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
-                fun trackKey(folder: String, fileName: String): String =
-                    (folder.trim('/') + "/" + fileName.trim('/'))
-                        .lowercase().replace('\\', '/')
-                val existingTrackKeys = mutableSetOf<String>()
-                try {
-                    contentResolver.query(collection, arrayOf(
-                        MediaStore.MediaColumns.DISPLAY_NAME,
-                        folderPathColumn
-                    ), selection, null, null)?.use { cursor ->
-                        val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                        val folderIndex = cursor.getColumnIndexOrThrow(folderPathColumn)
-                        while (cursor.moveToNext()) {
-                            existingTrackKeys.add(trackKey(
-                                cursor.getString(folderIndex).orEmpty(),
-                                cursor.getString(nameIndex).orEmpty()
-                            ))
-                        }
-                    }
-                } catch (_: Exception) { }
                 val usedTrackIds = collected.mapTo(mutableSetOf()) { it.id }
                 val roots = selectedFolderUris.mapNotNull { source ->
                     try {
