@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
@@ -3258,15 +3259,40 @@ private fun LyricsPanel(
                         "full" -> timedLines.indices.toList()
                         else -> (activeIndex - 1..activeIndex + 1).filter { it in timedLines.indices }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        visibleLines.forEach { index ->
-                            Text(
-                                timedLines[index].text,
-                                color = if (index == activeIndex) activeColor else inactiveColor,
-                                fontSize = if (index == activeIndex) 14.sp else 12.sp,
-                                fontWeight = if (index == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
-                                lineHeight = 18.sp
-                            )
+                    if (displayMode == "full") {
+                        val lyricsListState = rememberLazyListState()
+                        LaunchedEffect(record.trackName, activeIndex, displayMode) {
+                            if (timedLines.isNotEmpty()) {
+                                lyricsListState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                            }
+                        }
+                        LazyColumn(
+                            state = lyricsListState,
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            itemsIndexed(timedLines) { index, line ->
+                                Text(
+                                    line.text,
+                                    color = if (index == activeIndex) activeColor else inactiveColor,
+                                    fontSize = if (index == activeIndex) 14.sp else 12.sp,
+                                    fontWeight = if (index == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            visibleLines.forEach { index ->
+                                Text(
+                                    timedLines[index].text,
+                                    color = if (index == activeIndex) activeColor else inactiveColor,
+                                    fontSize = if (index == activeIndex) 14.sp else 12.sp,
+                                    fontWeight = if (index == activeIndex) FontWeight.SemiBold else FontWeight.Normal,
+                                    lineHeight = 18.sp
+                                )
+                            }
                         }
                     }
                 } else {
