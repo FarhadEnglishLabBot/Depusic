@@ -483,6 +483,7 @@ class MainActivity : ComponentActivity() {
     private val isPlaying = mutableStateOf(false)
     private val shuffleEnabled = mutableStateOf(false)
     private val repeatMode = mutableStateOf(Player.REPEAT_MODE_OFF)
+    private val playbackSpeed = mutableStateOf(1f)
     private val currentPosition = mutableStateOf(0L)
     private val totalDuration = mutableStateOf(0L)
     private val currentQueueIndex = mutableStateOf(-1)
@@ -642,6 +643,8 @@ class MainActivity : ComponentActivity() {
         shuffleEnabled.value = playbackPreferences.getBoolean("shuffleEnabled", false)
         repeatMode.value = playbackPreferences.getInt("repeatMode", Player.REPEAT_MODE_OFF)
             .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF
+        playbackSpeed.value = playbackPreferences.getFloat("playbackSpeed", 1f)
+            .takeIf { it in listOf(0.75f, 1f, 1.25f, 1.5f, 2f) } ?: 1f
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
         favorites.addAll(FavoritesStore(this).load())
@@ -706,8 +709,10 @@ class MainActivity : ComponentActivity() {
                 isPlaying = isPlaying.value,
                 shuffleEnabled = shuffleEnabled.value,
                 repeatMode = repeatMode.value,
+                playbackSpeed = playbackSpeed.value,
                 onToggleShuffle = { toggleShuffle() },
                 onCycleRepeatMode = { cycleRepeatMode() },
+                onCyclePlaybackSpeed = { cyclePlaybackSpeed() },
                 position = currentPosition.value,
                 duration = totalDuration.value,
                 currentQueueIndex = currentQueueIndex.value,
@@ -874,6 +879,7 @@ class MainActivity : ComponentActivity() {
                 mediaController?.addListener(playerListener)
                 mediaController?.shuffleModeEnabled = shuffleEnabled.value
                 mediaController?.repeatMode = repeatMode.value
+                mediaController?.setPlaybackSpeed(playbackSpeed.value)
                 controllerReady.value = true
                 nowPlaying.value = mediaController?.currentMediaItem
                     ?.mediaMetadata?.title?.toString() ?: "Nothing playing"
@@ -1358,6 +1364,16 @@ class MainActivity : ComponentActivity() {
             .edit().putInt("repeatMode", nextMode).apply()
     }
 
+    private fun cyclePlaybackSpeed() {
+        val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+        val currentIndex = speeds.indexOf(playbackSpeed.value).takeIf { it >= 0 } ?: 1
+        val nextSpeed = speeds[(currentIndex + 1) % speeds.size]
+        playbackSpeed.value = nextSpeed
+        mediaController?.setPlaybackSpeed(nextSpeed)
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+            .edit().putFloat("playbackSpeed", nextSpeed).apply()
+    }
+
     private fun skipNext() {
         val controller = mediaController ?: return
         if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
@@ -1406,8 +1422,10 @@ private fun DepusicApp(
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
     repeatMode: Int,
+    playbackSpeed: Float,
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit,
     position: Long,
     duration: Long,
     currentQueueIndex: Int,
@@ -2714,6 +2732,19 @@ private fun DepusicApp(
                                     )
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Playback speed", color = MainText, fontSize = 14.sp)
+                                    Text("Adjust the speed without changing the saved queue.", color = Muted, fontSize = 11.sp)
+                                }
+                                TextButton(onClick = onCyclePlaybackSpeed) {
+                                    Text("${playbackSpeed}×", color = Gold)
+                                }
+                            }
                             Spacer(Modifier.height(14.dp))
                             Text("Backup & Restore", color = MainText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
@@ -2800,6 +2831,12 @@ private fun DepusicApp(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Text(
+                                "Speed ${playbackSpeed}×",
+                                color = if (playbackSpeed == 1f) Muted else Gold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable(onClick = onCyclePlaybackSpeed).padding(6.dp)
+                            )
                             Text(
                                 "Shuffle ${if (shuffleEnabled) "On" else "Off"}",
                                 color = if (shuffleEnabled) Gold else Muted,
