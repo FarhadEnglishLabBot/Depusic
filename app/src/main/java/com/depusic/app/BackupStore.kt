@@ -57,14 +57,43 @@ object BackupStore {
 
         val favoriteArray = JSONArray(favoritesRaw)
         val playlistArray = JSONArray(playlistsRaw)
-        JSONArray(snapshotRaw)
+        val snapshotArray = JSONArray(snapshotRaw)
         val missingArray = JSONArray(missingRaw)
-        JSONArray(restoredRaw)
+        val restoredArray = JSONArray(restoredRaw)
+
+        for (index in 0 until favoriteArray.length()) {
+            require(favoriteArray.opt(index) is Number) { "Backup contains an invalid favorite entry." }
+        }
+        for (index in 0 until playlistArray.length()) {
+            val item = playlistArray.optJSONObject(index)
+                ?: error("Backup contains an invalid playlist.")
+            require(item.optString("id").isNotBlank() && item.optString("name").isNotBlank()) {
+                "Backup contains a playlist without a valid name or ID."
+            }
+            val ids = item.optJSONArray("trackIds")
+                ?: error("Backup contains an invalid playlist track list.")
+            for (trackIndex in 0 until ids.length()) {
+                require(ids.opt(trackIndex) is Number) { "Backup contains an invalid playlist track ID." }
+            }
+        }
+        fun validateTrackRecords(array: JSONArray) {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index)
+                    ?: error("Backup contains an invalid missing-file record.")
+                require(item.optString("uri").isNotBlank()) {
+                    "Backup contains a missing-file record without a URI."
+                }
+            }
+        }
+        validateTrackRecords(snapshotArray)
+        validateTrackRecords(missingArray)
+        validateTrackRecords(restoredArray)
 
         val hiddenUris = buildSet {
             for (index in 0 until hiddenArray.length()) {
                 val value = hiddenArray.optString(index)
-                if (value.startsWith("content://")) add(value)
+                require(value.startsWith("content://")) { "Backup contains an invalid hidden-track URI." }
+                add(value)
             }
         }
 
@@ -85,7 +114,7 @@ object BackupStore {
             .putString("last_snapshot", snapshotRaw)
             .putString("source_signature", data.optString("missingSourceSignature", ""))
             .putString("missing_items", missingArray.toString())
-            .putString("restored_items", JSONArray(restoredRaw).toString())
+            .putString("restored_items", restoredArray.toString())
             .commit())
 
         return BackupSummary(favoriteCount, playlistCount, hiddenCount, missingCount)
