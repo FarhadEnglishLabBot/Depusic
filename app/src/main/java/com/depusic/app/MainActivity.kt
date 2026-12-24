@@ -480,6 +480,8 @@ class MainActivity : ComponentActivity() {
     private val controllerReady = mutableStateOf(false)
     private val nowPlaying = mutableStateOf("Nothing playing")
     private val isPlaying = mutableStateOf(false)
+    private val shuffleEnabled = mutableStateOf(false)
+    private val repeatMode = mutableStateOf(Player.REPEAT_MODE_OFF)
     private val currentPosition = mutableStateOf(0L)
     private val totalDuration = mutableStateOf(0L)
     private val currentQueueIndex = mutableStateOf(-1)
@@ -632,6 +634,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val playbackPreferences = getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+        shuffleEnabled.value = playbackPreferences.getBoolean("shuffleEnabled", false)
+        repeatMode.value = playbackPreferences.getInt("repeatMode", Player.REPEAT_MODE_OFF)
+            .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
         favorites.addAll(FavoritesStore(this).load())
@@ -694,6 +700,10 @@ class MainActivity : ComponentActivity() {
                 currentTrackId = currentTrackId.value,
                 nowPlaying = nowPlaying.value,
                 isPlaying = isPlaying.value,
+                shuffleEnabled = shuffleEnabled.value,
+                repeatMode = repeatMode.value,
+                onToggleShuffle = { toggleShuffle() },
+                onCycleRepeatMode = { cycleRepeatMode() },
                 position = currentPosition.value,
                 duration = totalDuration.value,
                 currentQueueIndex = currentQueueIndex.value,
@@ -857,6 +867,8 @@ class MainActivity : ComponentActivity() {
             try {
                 mediaController = future.get()
                 mediaController?.addListener(playerListener)
+                mediaController?.shuffleModeEnabled = shuffleEnabled.value
+                mediaController?.repeatMode = repeatMode.value
                 controllerReady.value = true
                 nowPlaying.value = mediaController?.currentMediaItem
                     ?.mediaMetadata?.title?.toString() ?: "Nothing playing"
@@ -1248,6 +1260,26 @@ class MainActivity : ComponentActivity() {
         else if (controller.mediaItemCount > 0) controller.play()
     }
 
+    private fun toggleShuffle() {
+        val enabled = !shuffleEnabled.value
+        shuffleEnabled.value = enabled
+        mediaController?.shuffleModeEnabled = enabled
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+            .edit().putBoolean("shuffleEnabled", enabled).apply()
+    }
+
+    private fun cycleRepeatMode() {
+        val nextMode = when (repeatMode.value) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+        repeatMode.value = nextMode
+        mediaController?.repeatMode = nextMode
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+            .edit().putInt("repeatMode", nextMode).apply()
+    }
+
     private fun skipNext() {
         val controller = mediaController ?: return
         if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
@@ -1288,6 +1320,10 @@ private fun DepusicApp(
     currentTrackId: Long?,
     nowPlaying: String,
     isPlaying: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeatMode: () -> Unit,
     position: Long,
     duration: Long,
     currentQueueIndex: Int,
@@ -2553,6 +2589,48 @@ private fun DepusicApp(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(Modifier.padding(20.dp)) {
+                            Text("Playback", color = MainText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "These options are saved on this device and apply to your playback queue.",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Shuffle", color = MainText, fontSize = 14.sp)
+                                    Text("Play queued tracks in random order.", color = Muted, fontSize = 11.sp)
+                                }
+                                TextButton(onClick = onToggleShuffle) {
+                                    Text(if (shuffleEnabled) "On" else "Off", color = if (shuffleEnabled) Gold else Muted)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Repeat", color = MainText, fontSize = 14.sp)
+                                    Text("Choose how playback behaves at the end.", color = Muted, fontSize = 11.sp)
+                                }
+                                TextButton(onClick = onCycleRepeatMode) {
+                                    Text(
+                                        when (repeatMode) {
+                                            Player.REPEAT_MODE_ONE -> "One"
+                                            Player.REPEAT_MODE_ALL -> "All"
+                                            else -> "Off"
+                                        },
+                                        color = Gold
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
                             Text("Backup & Restore", color = MainText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -2632,6 +2710,28 @@ private fun DepusicApp(
                         ) {
                             Text(formatTime(position), color = Muted, fontSize = 10.sp)
                             Text(formatTime(duration), color = Muted, fontSize = 10.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Shuffle ${if (shuffleEnabled) "On" else "Off"}",
+                                color = if (shuffleEnabled) Gold else Muted,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable(onClick = onToggleShuffle).padding(6.dp)
+                            )
+                            Text(
+                                "Repeat " + when (repeatMode) {
+                                    Player.REPEAT_MODE_ONE -> "One"
+                                    Player.REPEAT_MODE_ALL -> "All"
+                                    else -> "Off"
+                                },
+                                color = if (repeatMode == Player.REPEAT_MODE_OFF) Muted else Gold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable(onClick = onCycleRepeatMode).padding(6.dp)
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
