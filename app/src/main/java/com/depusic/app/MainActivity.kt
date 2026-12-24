@@ -50,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Slider
@@ -1901,9 +1902,27 @@ private fun DepusicApp(
                             Column {
                                 Text(targetAlbum.album, color = Gold, fontWeight = FontWeight.SemiBold)
                                 OutlinedTextField(value = searchAlbum, onValueChange = { searchAlbum = it },
-                                    label = { Text("Album") }, singleLine = true)
+                                    label = { Text("Album") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MainText,
+                            unfocusedTextColor = MainText,
+                            disabledTextColor = Muted,
+                            cursorColor = Gold,
+                            focusedBorderColor = Gold,
+                            unfocusedBorderColor = Muted,
+                            focusedLabelColor = Gold,
+                            unfocusedLabelColor = Muted
+                        ))
                                 OutlinedTextField(value = searchArtist, onValueChange = { searchArtist = it },
-                                    label = { Text("Artist") }, singleLine = true)
+                                    label = { Text("Artist") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MainText,
+                            unfocusedTextColor = MainText,
+                            disabledTextColor = Muted,
+                            cursorColor = Gold,
+                            focusedBorderColor = Gold,
+                            unfocusedBorderColor = Muted,
+                            focusedLabelColor = Gold,
+                            unfocusedLabelColor = Muted
+                        ))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { onSearchArtwork(searchAlbum, searchArtist) }) {
                                         Text(if (artworkSearchLoading) "Searching…" else "Find online", color = Gold)
@@ -1968,7 +1987,17 @@ private fun DepusicApp(
                                 value = newPlaylistName,
                                 onValueChange = { newPlaylistName = it.take(50) },
                                 label = { Text("Playlist name") },
-                                singleLine = true
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MainText,
+                            unfocusedTextColor = MainText,
+                            disabledTextColor = Muted,
+                            cursorColor = Gold,
+                            focusedBorderColor = Gold,
+                            unfocusedBorderColor = Muted,
+                            focusedLabelColor = Gold,
+                            unfocusedLabelColor = Muted
+                        )
                             )
                         },
                         confirmButton = {
@@ -2323,14 +2352,27 @@ private fun DepusicApp(
                         onValueChange = { libraryQuery = it; selectedLibraryGroup = null },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Search songs, artists, albums or folders") }
+                        label = { Text("Search songs, artists, albums or folders") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MainText,
+                            unfocusedTextColor = MainText,
+                            disabledTextColor = Muted,
+                            cursorColor = Gold,
+                            focusedBorderColor = Gold,
+                            unfocusedBorderColor = Muted,
+                            focusedLabelColor = Gold,
+                            unfocusedLabelColor = Muted
+                        )
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                             listOf("Songs", "Albums", "Artists", "Folders").forEach { category ->
                                 Text(
                                     category,
@@ -3752,7 +3794,17 @@ private fun LyricsPanel(
                         },
                         modifier = Modifier.fillMaxWidth().height(260.dp),
                         minLines = 6,
-                        maxLines = 12
+                        maxLines = 12,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MainText,
+                            unfocusedTextColor = MainText,
+                            disabledTextColor = Muted,
+                            cursorColor = Gold,
+                            focusedBorderColor = Gold,
+                            unfocusedBorderColor = Muted,
+                            focusedLabelColor = Gold,
+                            unfocusedLabelColor = Muted
+                        )
                     )
                     translationEditError?.let { error ->
                         Text(error, color = Color(0xFFE0A070), fontSize = 10.sp)
