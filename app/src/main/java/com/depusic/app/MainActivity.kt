@@ -485,6 +485,8 @@ class MainActivity : ComponentActivity() {
     private val favorites = mutableStateListOf<Long>()
     private val currentTrackId = mutableStateOf<Long?>(null)
     private val lyricsRecord = mutableStateOf<LyricsRecord?>(null)
+    private val translatedLyrics = mutableStateOf<String?>(null)
+    private val translationMessage = mutableStateOf("")
     private val lyricsMessage = mutableStateOf("Play a song to search for its lyrics.")
     private val lyricsDisplayMode = mutableStateOf("three")
     private val lyricsActiveColor = mutableStateOf(Color(0xFFE1C58B))
@@ -726,6 +728,8 @@ class MainActivity : ComponentActivity() {
                 favorites = favorites,
                 currentTrackId = currentTrackId.value,
                 lyricsRecord = lyricsRecord.value,
+                translatedLyrics = translatedLyrics.value,
+                translationMessage = translationMessage.value,
                 lyricsMessage = lyricsMessage.value,
                 lyricsDisplayMode = lyricsDisplayMode.value,
                 onLyricsDisplayModeChange = { mode ->
@@ -835,6 +839,8 @@ class MainActivity : ComponentActivity() {
     private fun loadLyricsForMediaItem(mediaItem: MediaItem?) {
         lyricsLookupJob?.cancel()
         lyricsRecord.value = null
+        translatedLyrics.value = null
+        translationMessage.value = ""
         if (mediaItem == null) {
             lyricsMessage.value = "Play a song to search for its lyrics."
             return
@@ -858,6 +864,21 @@ class MainActivity : ComponentActivity() {
                 is LyricsLookupResult.Found -> {
                     lyricsRecord.value = result.record
                     lyricsMessage.value = ""
+                    val sourceText = result.record.syncedLyrics?.let { synced ->
+                        parseTimedLyrics(synced).joinToString("\\n") { it.text }
+                    }?.takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
+                    if (sourceText.isNotBlank()) {
+                        translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
+                        when (val translation = LyricsTranslationRepository.translateToPersian(sourceText)) {
+                            is LyricsTranslationResult.Translated -> {
+                                if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
+                                translatedLyrics.value = translation.text
+                                translationMessage.value = ""
+                            }
+                            LyricsTranslationResult.EmptyInput -> translationMessage.value = "متنی برای ترجمه وجود ندارد."
+                            is LyricsTranslationResult.Failed -> translationMessage.value = translation.message
+                        }
+                    }
                 }
                 LyricsLookupResult.NotFound ->
                     lyricsMessage.value = "No lyrics found for this track."
@@ -1540,6 +1561,8 @@ private fun DepusicApp(
     favorites: List<Long>,
     currentTrackId: Long?,
     lyricsRecord: LyricsRecord?,
+    translatedLyrics: String?,
+    translationMessage: String,
     lyricsMessage: String,
     lyricsDisplayMode: String,
     onLyricsDisplayModeChange: (String) -> Unit,
@@ -3024,6 +3047,8 @@ private fun DepusicApp(
                         }
                         LyricsPanel(
                             record = lyricsRecord,
+                            translatedText = translatedLyrics,
+                            translationMessage = translationMessage,
                             message = lyricsMessage,
                             positionMs = position,
                             displayMode = lyricsDisplayMode,
@@ -3216,6 +3241,8 @@ private fun LyricsColorPickerDialog(
 @Composable
 private fun LyricsPanel(
     record: LyricsRecord?,
+    translatedText: String?,
+    translationMessage: String,
     message: String,
     positionMs: Long,
     displayMode: String,
