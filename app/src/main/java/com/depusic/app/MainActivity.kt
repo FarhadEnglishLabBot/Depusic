@@ -85,6 +85,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.util.UUID
+import org.json.JSONArray
 import java.security.MessageDigest
 
 private val Ink = Color(0xFF11110F)
@@ -495,6 +496,7 @@ class MainActivity : ComponentActivity() {
     private val playlistPlaybackNotice = mutableStateOf("")
     private val backupMessage = mutableStateOf("")
     private var lastLibraryScanAt = 0L
+    private var playbackRestoreAttempted = false
 
     private val backupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -620,10 +622,12 @@ class MainActivity : ComponentActivity() {
             isPlaying.value = controller?.isPlaying == true
             currentPosition.value = controller?.currentPosition ?: 0L
             totalDuration.value = controller?.duration?.takeIf { it > 0 } ?: 0L
+            savePlaybackState()
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying.value = playing
+            if (!playing) savePlaybackState()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -754,8 +758,9 @@ class MainActivity : ComponentActivity() {
                     isPlaying.value = controller.isPlaying
                     currentQueueIndex.value = controller.currentMediaItemIndex
                     currentTrackId.value = controller.currentMediaItem?.mediaId?.toLongOrNull()
+                    savePlaybackState()
                 }
-                delay(500)
+                delay(1000)
             }
         }
     }
@@ -873,6 +878,7 @@ class MainActivity : ComponentActivity() {
                 nowPlaying.value = mediaController?.currentMediaItem
                     ?.mediaMetadata?.title?.toString() ?: "Nothing playing"
                 isPlaying.value = mediaController?.isPlaying == true
+                restorePlaybackStateIfReady()
             } catch (_: Exception) {
                 controllerReady.value = false
             }
@@ -1123,8 +1129,77 @@ class MainActivity : ComponentActivity() {
                 tracks.addAll(result)
                 missingTracks.clear()
                 missingTracks.addAll(updatedMissing)
+                restorePlaybackStateIfReady()
             }
         }
+    }
+
+    private fun restorePlaybackStateIfReady() {
+        if (playbackRestoreAttempted) return
+        val controller = mediaController ?: return
+        if (tracks.isEmpty()) return
+        val prefs = getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+        val savedQueueJson = prefs.getString("resumeQueueUris", null)
+        if (savedQueueJson.isNullOrBlank()) {
+            playbackRestoreAttempted = true
+            return
+        }
+        try {
+            val savedUris = JSONArray(savedQueueJson)
+            val restoredTracks = mutableListOf<LocalTrack>()
+            for (index in 0 until savedUris.length()) {
+                val uri = savedUris.optString(index)
+                tracks.firstOrNull { it.uri.toString() == uri }?.let { track ->
+                    if (restoredTracks.none { it.uri == track.uri }) restoredTracks.add(track)
+                }
+            }
+            if (restoredTracks.isEmpty()) {
+                playbackRestoreAttempted = true
+                return
+            }
+            val savedCurrentUri = prefs.getString("resumeCurrentUri", null)
+            val currentIndex = restoredTracks.indexOfFirst { it.uri.toString() == savedCurrentUri }
+                .takeIf { it >= 0 } ?: 0
+            val savedPosition = prefs.getLong("resumePositionMs", 0L).coerceAtLeast(0L)
+            val selectedTrack = restoredTracks[currentIndex]
+            val safePosition = if (selectedTrack.duration > 0L) {
+                savedPosition.coerceAtMost((selectedTrack.duration - 1000L).coerceAtLeast(0L))
+            } else savedPosition
+            queue.clear()
+            queue.addAll(restoredTracks)
+            controller.setMediaItems(restoredTracks.map { mediaItem(it) }, currentIndex, safePosition)
+            controller.prepare()
+            controller.pause()
+            currentQueueIndex.value = currentIndex
+            currentTrackId.value = selectedTrack.id
+            currentPosition.value = safePosition
+            totalDuration.value = selectedTrack.duration
+            nowPlaying.value = selectedTrack.title
+            isPlaying.value = false
+            playbackRestoreAttempted = true
+        } catch (_: Exception) {
+            playbackRestoreAttempted = true
+        }
+    }
+
+    private fun savePlaybackState() {
+        val controller = mediaController ?: return
+        if (controller.mediaItemCount <= 0 || queue.isEmpty()) {
+            getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+                .remove("resumeQueueUris")
+                .remove("resumeCurrentUri")
+                .remove("resumePositionMs")
+                .apply()
+            return
+        }
+        val currentUri = controller.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        val queueUris = JSONArray()
+        queue.forEach { queueUris.put(it.uri.toString()) }
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+            .putString("resumeQueueUris", queueUris.toString())
+            .putString("resumeCurrentUri", currentUri)
+            .putLong("resumePositionMs", controller.currentPosition.coerceAtLeast(0L))
+            .apply()
     }
 
     private fun mediaItem(track: LocalTrack): MediaItem {
@@ -1291,7 +1366,13 @@ class MainActivity : ComponentActivity() {
         else if (controller.hasPreviousMediaItem()) controller.seekToPreviousMediaItem()
     }
 
+    override fun onStop() {
+        savePlaybackState()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        savePlaybackState()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
