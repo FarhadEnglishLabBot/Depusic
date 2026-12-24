@@ -81,6 +81,58 @@ internal object LyricsTranslationRepository {
         }
     }
 
+    /**
+     * Translates synchronized lyric lines independently so each result keeps
+     * the exact index of its source timestamp. Blank source lines are retained.
+     * The cap prevents unexpectedly large songs from generating excessive requests.
+     */
+    suspend fun translateLinesToPersian(
+        lines: List<String>,
+        targetLanguage: String = TARGET_LANGUAGE
+    ): LyricsTranslationResult = withContext(Dispatchers.IO) {
+        if (lines.isEmpty() || lines.all { it.isBlank() }) {
+            return@withContext LyricsTranslationResult.EmptyInput
+        }
+        if (lines.size > 160 || lines.sumOf { it.length } > MAX_INPUT_CHARS) {
+            return@withContext LyricsTranslationResult.Failed(
+                "There are too many lyric lines to translate while preserving synchronization."
+            )
+        }
+        if (!targetLanguage.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))) {
+            return@withContext LyricsTranslationResult.Failed(
+                "The requested translation language is not supported."
+            )
+        }
+
+        val translatedLines = ArrayList<String>(lines.size)
+        var detectedLanguage: String? = null
+        for (line in lines) {
+            if (line.isBlank()) {
+                translatedLines += ""
+                continue
+            }
+            when (val result = translateChunk(line, targetLanguage)) {
+                is ChunkResult.Success -> {
+                    translatedLines += result.text.replace("\\n", " ").trim()
+                    if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
+                }
+                is ChunkResult.Failure -> {
+                    return@withContext LyricsTranslationResult.Failed(
+                        result.message,
+                        result.retryAfterSeconds
+                    )
+                }
+            }
+        }
+
+        val translated = translatedLines.joinToString("\\n")
+        if (translated.isBlank()) {
+            LyricsTranslationResult.Failed("The translation service returned an empty result.")
+        } else {
+            LyricsTranslationResult.Translated(translated, detectedLanguage)
+        }
+    }
+
     private sealed interface ChunkResult {
         data class Success(val text: String, val sourceLanguage: String?) : ChunkResult
         data class Failure(val message: String, val retryAfterSeconds: Long? = null) : ChunkResult
