@@ -81,6 +81,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -484,6 +485,8 @@ class MainActivity : ComponentActivity() {
     private val shuffleEnabled = mutableStateOf(false)
     private val repeatMode = mutableStateOf(Player.REPEAT_MODE_OFF)
     private val playbackSpeed = mutableStateOf(1f)
+    private val sleepTimerRemainingSeconds = mutableStateOf(0L)
+    private var sleepTimerJob: Job? = null
     private val currentPosition = mutableStateOf(0L)
     private val totalDuration = mutableStateOf(0L)
     private val currentQueueIndex = mutableStateOf(-1)
@@ -645,6 +648,7 @@ class MainActivity : ComponentActivity() {
             .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF
         playbackSpeed.value = playbackPreferences.getFloat("playbackSpeed", 1f)
             .takeIf { it in listOf(0.75f, 1f, 1.25f, 1.5f, 2f) } ?: 1f
+        resumeSleepTimer()
         connectPlaybackService()
         playlists.addAll(PlaylistStore(this).load())
         favorites.addAll(FavoritesStore(this).load())
@@ -710,6 +714,9 @@ class MainActivity : ComponentActivity() {
                 shuffleEnabled = shuffleEnabled.value,
                 repeatMode = repeatMode.value,
                 playbackSpeed = playbackSpeed.value,
+                sleepTimerRemainingSeconds = sleepTimerRemainingSeconds.value,
+                onStartSleepTimer = { minutes -> startSleepTimer(minutes) },
+                onCancelSleepTimer = { cancelSleepTimer() },
                 onToggleShuffle = { toggleShuffle() },
                 onCycleRepeatMode = { cycleRepeatMode() },
                 onCyclePlaybackSpeed = { cyclePlaybackSpeed() },
@@ -1374,6 +1381,45 @@ class MainActivity : ComponentActivity() {
             .edit().putFloat("playbackSpeed", nextSpeed).apply()
     }
 
+    private fun startSleepTimer(minutes: Int) {
+        if (minutes !in listOf(15, 30, 45, 60)) return
+        val deadline = System.currentTimeMillis() + minutes * 60_000L
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+            .putLong("sleepTimerDeadline", deadline).apply()
+        runSleepTimerUntil(deadline)
+    }
+
+    private fun resumeSleepTimer() {
+        val deadline = getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE)
+            .getLong("sleepTimerDeadline", 0L)
+        if (deadline > System.currentTimeMillis()) runSleepTimerUntil(deadline)
+        else cancelSleepTimer()
+    }
+
+    private fun runSleepTimerUntil(deadline: Long) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = lifecycleScope.launch {
+            while (true) {
+                val remaining = ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
+                sleepTimerRemainingSeconds.value = remaining
+                if (remaining <= 0L) break
+                delay(1000L)
+            }
+            mediaController?.pause()
+            sleepTimerRemainingSeconds.value = 0L
+            getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+                .remove("sleepTimerDeadline").apply()
+        }
+    }
+
+    private fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerRemainingSeconds.value = 0L
+        getSharedPreferences("DepusicPlaybackSettings", MODE_PRIVATE).edit()
+            .remove("sleepTimerDeadline").apply()
+    }
+
     private fun skipNext() {
         val controller = mediaController ?: return
         if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
@@ -1423,6 +1469,9 @@ private fun DepusicApp(
     shuffleEnabled: Boolean,
     repeatMode: Int,
     playbackSpeed: Float,
+    sleepTimerRemainingSeconds: Long,
+    onStartSleepTimer: (Int) -> Unit,
+    onCancelSleepTimer: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeatMode: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit,
@@ -2743,6 +2792,34 @@ private fun DepusicApp(
                                 }
                                 TextButton(onClick = onCyclePlaybackSpeed) {
                                     Text("${playbackSpeed}×", color = Gold)
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text("Sleep timer", color = MainText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (sleepTimerRemainingSeconds > 0L)
+                                    "Playback will pause in ${sleepTimerRemainingSeconds / 60}:${(sleepTimerRemainingSeconds % 60).toString().padStart(2, '0')}."
+                                else "Automatically pause playback after the selected time.",
+                                color = if (sleepTimerRemainingSeconds > 0L) Gold else Muted,
+                                fontSize = 11.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(15, 30, 45, 60).forEach { minutes ->
+                                    TextButton(
+                                        onClick = { onStartSleepTimer(minutes) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("${minutes}m", color = Gold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            if (sleepTimerRemainingSeconds > 0L) {
+                                TextButton(onClick = onCancelSleepTimer) {
+                                    Text("Cancel timer", color = Muted)
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
