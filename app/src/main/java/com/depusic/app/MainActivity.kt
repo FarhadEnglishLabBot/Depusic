@@ -3101,9 +3101,64 @@ private fun DepusicApp(
                             )
                         }
                     }
-                    Spacer(Modifier.weight(1f))
+                    if (selectedTab != 1) Spacer(Modifier.weight(1f))
                 }
 
+                if (selectedTab == 1) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Panel,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("NOW PLAYING", color = Gold, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    Text(
+                                        nowPlaying,
+                                        color = MainText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(onClick = onPrevious, enabled = controllerReady) {
+                                    Text("|◀", color = MainText, fontSize = 16.sp)
+                                }
+                                IconButton(onClick = onPlayPause, enabled = controllerReady) {
+                                    Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 21.sp)
+                                }
+                                IconButton(onClick = onNext, enabled = controllerReady) {
+                                    Text("▶|", color = MainText, fontSize = 16.sp)
+                                }
+                            }
+                            Slider(
+                                value = progress,
+                                onValueChange = { seekValue = it },
+                                onValueChangeFinished = { onSeek(seekValue.toLong()) },
+                                valueRange = 0f..safeDuration.coerceAtLeast(1L).toFloat(),
+                                enabled = safeDuration > 0
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(formatTime(position), color = Muted, fontSize = 9.sp)
+                                Text(
+                                    "Queue (" + queue.size + ")",
+                                    color = Gold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.clickable { showQueue = !showQueue }
+                                )
+                                Text(formatTime(duration), color = Muted, fontSize = 9.sp)
+                            }
+                        }
+                    }
+                } else {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Panel,
@@ -3252,6 +3307,7 @@ private fun DepusicApp(
                             }
                         }
                     }
+                }
                 }
             }
         }
