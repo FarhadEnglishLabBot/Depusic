@@ -868,11 +868,20 @@ class MainActivity : ComponentActivity() {
                         parseTimedLyrics(synced).joinToString("\n") { it.text }
                     }?.takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
                     if (sourceText.isNotBlank()) {
+                        val cacheKey = "track_${track.id}_${sourceText.hashCode().toUInt().toString(16)}"
+                        val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+                        val cachedTranslation = translationPrefs.getString(cacheKey, null)
+                        if (!cachedTranslation.isNullOrBlank()) {
+                            translatedLyrics.value = cachedTranslation
+                            translationMessage.value = ""
+                            return@launch
+                        }
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
                         when (val translation = LyricsTranslationRepository.translateToPersian(sourceText)) {
                             is LyricsTranslationResult.Translated -> {
                                 if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
                                 translatedLyrics.value = translation.text
+                                translationPrefs.edit().putString(cacheKey, translation.text).apply()
                                 translationMessage.value = ""
                             }
                             LyricsTranslationResult.EmptyInput -> translationMessage.value = "متنی برای ترجمه وجود ندارد."
@@ -3049,6 +3058,9 @@ private fun DepusicApp(
                             record = lyricsRecord,
                             translatedText = translatedLyrics,
                             translationMessage = translationMessage,
+                            onRetryTranslation = {
+                                mediaController?.currentMediaItem?.let { loadLyricsForMediaItem(it) }
+                            },
                             message = lyricsMessage,
                             positionMs = position,
                             displayMode = lyricsDisplayMode,
@@ -3243,6 +3255,7 @@ private fun LyricsPanel(
     record: LyricsRecord?,
     translatedText: String?,
     translationMessage: String,
+    onRetryTranslation: () -> Unit,
     message: String,
     positionMs: Long,
     displayMode: String,
@@ -3455,12 +3468,21 @@ private fun LyricsPanel(
                         }
                     }
                 } else if (translationMessage.isNotBlank()) {
-                    Text(
-                        translationMessage,
-                        color = Muted,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(translationMessage, color = Muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        if (!translationMessage.contains("در حال")) {
+                            Text(
+                                "تلاش دوباره",
+                                color = Gold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable(onClick = onRetryTranslation).padding(start = 8.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     "${record.trackName} · ${record.artistName}",
