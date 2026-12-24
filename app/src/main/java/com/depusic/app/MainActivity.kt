@@ -1854,6 +1854,17 @@ private fun DepusicApp(
             visibleTracks.filter { it.folder.trim('/').equals(selectedFolderPath.trim('/'), ignoreCase = true) }
         } else emptyList()
     }
+    val childFolderTrackCounts = remember(visibleTracks, childFolders) {
+        childFolders.associateWith { path ->
+            visibleTracks.count {
+                val trackPath = it.folder.trim('/')
+                trackPath.equals(path, ignoreCase = true) ||
+                    trackPath.startsWith("$path/", ignoreCase = true)
+            }
+        }
+    }
+    val libraryGroupEntries = remember(libraryGroups) { libraryGroups.toList() }
+    val artistGridRows = remember(libraryGroups) { libraryGroups.toList().chunked(2) }
     val artistAlbumGroups = remember(libraryCategory, selectedLibraryGroup, selectedGroupTracks) {
         if (libraryCategory == "Artists" && selectedLibraryGroup != null) {
             selectedGroupTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
@@ -1862,6 +1873,7 @@ private fun DepusicApp(
     val artistTracksToShow = remember(selectedArtistAlbum, artistAlbumGroups, selectedGroupTracks) {
         selectedArtistAlbum?.let { artistAlbumGroups[it].orEmpty() } ?: selectedGroupTracks
     }
+    val artistAlbumEntries = remember(artistAlbumGroups) { artistAlbumGroups.toList() }
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
@@ -2765,7 +2777,7 @@ private fun DepusicApp(
                                 androidx.compose.foundation.lazy.LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    itemsIndexed(artistAlbumGroups.toList(), key = { _, album -> album.first }) { _, albumEntry ->
+                                    itemsIndexed(artistAlbumEntries, key = { _, album -> album.first }) { _, albumEntry ->
                                         val albumName = albumEntry.first
                                         val albumTracks = albumEntry.second
                                         Surface(
@@ -2815,11 +2827,7 @@ private fun DepusicApp(
                                 ) {
                                     itemsIndexed(childFolders, key = { _, path -> path }) { _, path ->
                                         val folderName = path.substringAfterLast('/')
-                                        val count = visibleTracks.count {
-                                            val trackPath = it.folder.trim('/')
-                                            trackPath.equals(path, ignoreCase = true) ||
-                                                trackPath.startsWith("$path/", ignoreCase = true)
-                                        }
+                                        val count = childFolderTrackCounts[path] ?: 0
                                         Surface(
                                             color = Panel,
                                             shape = RoundedCornerShape(14.dp),
@@ -2871,7 +2879,7 @@ private fun DepusicApp(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                itemsIndexed(libraryGroups.toList().chunked(2), key = { _, pair -> pair.firstOrNull()?.first.orEmpty() }) { _, pair ->
+                                itemsIndexed(artistGridRows, key = { _, pair -> pair.firstOrNull()?.first.orEmpty() }) { _, pair ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                         pair.forEach { entry ->
                                             val artistName = entry.first
@@ -2902,7 +2910,7 @@ private fun DepusicApp(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(libraryGroups.toList(), key = { _, entry -> entry.first }) { _, entry ->
+                            itemsIndexed(libraryGroupEntries, key = { _, entry -> entry.first }) { _, entry ->
                                 val groupName = entry.first
                                 val groupTracks = entry.second
                                 Surface(
