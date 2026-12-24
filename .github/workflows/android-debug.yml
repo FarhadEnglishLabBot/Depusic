@@ -56,8 +56,9 @@ jobs:
           for attempt in 1 2 3; do
             if gradle --no-daemon :app:assembleDebug; then
               exit 0
+            else
+              status=$?
             fi
-            status=$?
             if [ "$attempt" -eq 3 ]; then
               exit "$status"
             fi
