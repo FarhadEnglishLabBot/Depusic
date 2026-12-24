@@ -734,9 +734,7 @@ class MainActivity : ComponentActivity() {
                 lyricsRecord = lyricsRecord.value,
                 translatedLyrics = translatedLyrics.value,
                 translationMessage = translationMessage.value,
-                onRetryTranslation = {
-                    mediaController?.currentMediaItem?.let { loadLyricsForMediaItem(it) }
-                },
+                onRetryTranslation = { retryTranslationForCurrentTrack() },
                 translationIsManual = translatedLyricsIsManual.value,
                 onSaveTranslation = { editedText ->
                     val trackId = mediaController?.currentMediaItem?.mediaId?.toLongOrNull()
@@ -941,6 +939,41 @@ class MainActivity : ComponentActivity() {
                     lyricsMessage.value = "This track is marked as instrumental."
                 is LyricsLookupResult.Failed ->
                     lyricsMessage.value = result.message
+            }
+        }
+    }
+
+    private fun retryTranslationForCurrentTrack() {
+        val mediaItem = mediaController?.currentMediaItem ?: return
+        val trackId = mediaItem.mediaId.toLongOrNull() ?: return
+        val track = tracks.firstOrNull { it.id == trackId } ?: return
+        val record = lyricsRecord.value ?: return
+        val sourceText = record.syncedLyrics?.let { synced ->
+            parseTimedLyrics(synced).joinToString("\n") { it.text }
+        }?.takeIf { it.isNotBlank() } ?: record.plainLyrics.orEmpty()
+        if (sourceText.isBlank()) {
+            translationMessage.value = "متنی برای ترجمه وجود ندارد."
+            return
+        }
+
+        lyricsLookupJob?.cancel()
+        translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
+        lyricsLookupJob = lifecycleScope.launch {
+            val result = LyricsTranslationRepository.translateToPersian(sourceText)
+            if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
+            val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
+            val preferences = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
+            when (result) {
+                is LyricsTranslationResult.Translated -> {
+                    translatedLyrics.value = result.text
+                    translatedLyricsIsManual.value = false
+                    preferences.edit().putString(cacheKey, result.text).apply()
+                    translationMessage.value = ""
+                }
+                LyricsTranslationResult.EmptyInput ->
+                    translationMessage.value = "متنی برای ترجمه وجود ندارد."
+                is LyricsTranslationResult.Failed ->
+                    translationMessage.value = result.message
             }
         }
     }
