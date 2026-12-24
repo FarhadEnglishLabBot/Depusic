@@ -113,7 +113,7 @@ internal object LyricsTranslationRepository {
             }
             when (val result = translateChunk(line, targetLanguage)) {
                 is ChunkResult.Success -> {
-                    translatedLines += result.text.replace('\\n', ' ').replace('\\r', ' ').trim()
+                    translatedLines += result.text.replace('\n', ' ').replace('\r', ' ').trim()
                     if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
                 }
                 is ChunkResult.Failure -> {
