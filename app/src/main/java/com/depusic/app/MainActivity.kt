@@ -1774,9 +1774,13 @@ private fun DepusicApp(
         onPermissionResult(granted)
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
-    val hiddenUriSet = hiddenTrackUris.toSet()
-    val libraryTracks = tracks.filterNot { it.uri.toString() in hiddenUriSet }
-    val hiddenTracks = tracks.filter { it.uri.toString() in hiddenUriSet }
+    val hiddenUriSet = remember(hiddenTrackUris) { hiddenTrackUris.toSet() }
+    val libraryTracks = remember(tracks, hiddenUriSet) {
+        tracks.filterNot { it.uri.toString() in hiddenUriSet }
+    }
+    val hiddenTracks = remember(tracks, hiddenUriSet) {
+        tracks.filter { it.uri.toString() in hiddenUriSet }
+    }
     val potentialDuplicateGroups = remember(libraryTracks) {
         detectPotentialDuplicateGroups(libraryTracks)
     }
@@ -1797,50 +1801,67 @@ private fun DepusicApp(
     var approximateAudioMessage by remember(tracks.map { it.id }) { mutableStateOf("") }
     val duplicateScope = rememberCoroutineScope()
     val duplicateContext = LocalContext.current
-    val filteredTracks = libraryTracks.filter { track ->
-        (!showFavoritesOnly || track.id in favorites) &&
-            (libraryQuery.isBlank() ||
-                track.title.contains(libraryQuery.trim(), ignoreCase = true) ||
-                track.artist.contains(libraryQuery.trim(), ignoreCase = true) ||
-                track.album.contains(libraryQuery.trim(), ignoreCase = true) ||
-                track.folder.contains(libraryQuery.trim(), ignoreCase = true))
+    val normalizedLibraryQuery = remember(libraryQuery) { libraryQuery.trim() }
+    val filteredTracks = remember(libraryTracks, favorites, showFavoritesOnly, normalizedLibraryQuery) {
+        libraryTracks.filter { track ->
+            (!showFavoritesOnly || track.id in favorites) &&
+                (normalizedLibraryQuery.isBlank() ||
+                    track.title.contains(normalizedLibraryQuery, ignoreCase = true) ||
+                    track.artist.contains(normalizedLibraryQuery, ignoreCase = true) ||
+                    track.album.contains(normalizedLibraryQuery, ignoreCase = true) ||
+                    track.folder.contains(normalizedLibraryQuery, ignoreCase = true))
+        }
     }
-    val visibleTracks = when (librarySort) {
-        1 -> filteredTracks.sortedBy { it.artist.lowercase() }
-        2 -> filteredTracks.sortedByDescending { it.duration }
-        else -> filteredTracks.sortedBy { it.title.lowercase() }
+    val visibleTracks = remember(filteredTracks, librarySort) {
+        when (librarySort) {
+            1 -> filteredTracks.sortedBy { it.artist.lowercase() }
+            2 -> filteredTracks.sortedByDescending { it.duration }
+            else -> filteredTracks.sortedBy { it.title.lowercase() }
+        }
     }
     val sortLabel = when (librarySort) {
         1 -> "Artist"
         2 -> "Longest"
         else -> "Title"
     }
-    val libraryGroups = when (libraryCategory) {
-        "Albums" -> visibleTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-        "Artists" -> visibleTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-        "Folders" -> visibleTracks.groupBy { it.folder }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-        else -> emptyMap()
+    val libraryGroups = remember(visibleTracks, libraryCategory) {
+        when (libraryCategory) {
+            "Albums" -> visibleTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            "Artists" -> visibleTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            "Folders" -> visibleTracks.groupBy { it.folder }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            else -> emptyMap()
+        }
     }
-    val selectedGroupTracks = selectedLibraryGroup?.let { libraryGroups[it].orEmpty() }.orEmpty()
+    val selectedGroupTracks = remember(selectedLibraryGroup, libraryGroups) {
+        selectedLibraryGroup?.let { libraryGroups[it].orEmpty() }.orEmpty()
+    }
     val folderPrefix = if (selectedFolderPath.isBlank()) "" else "$selectedFolderPath/"
-    val childFolders = if (libraryCategory == "Folders") {
-        visibleTracks.mapNotNull { track ->
-            val path = track.folder.trim('/')
-            if (!path.startsWith(folderPrefix, ignoreCase = true)) null
-            else {
-                val remainder = path.substring(folderPrefix.length)
-                remainder.substringBefore('/').takeIf { it.isNotBlank() }
-                    ?.let { folderPrefix + it }
-            }
-        }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
-    } else emptyList()
-    val directFolderTracks = if (libraryCategory == "Folders") {
-        visibleTracks.filter { it.folder.trim('/').equals(selectedFolderPath.trim('/'), ignoreCase = true) }
-    } else emptyList()
-    val artistAlbumGroups = if (libraryCategory == "Artists" && selectedLibraryGroup != null) {
-        selectedGroupTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-    } else emptyMap()
-    val artistTracksToShow = selectedArtistAlbum?.let { artistAlbumGroups[it].orEmpty() } ?: selectedGroupTracks
+    val childFolders = remember(visibleTracks, libraryCategory, folderPrefix) {
+        if (libraryCategory == "Folders") {
+            visibleTracks.mapNotNull { track ->
+                val path = track.folder.trim('/')
+                if (!path.startsWith(folderPrefix, ignoreCase = true)) null
+                else {
+                    val remainder = path.substring(folderPrefix.length)
+                    remainder.substringBefore('/').takeIf { it.isNotBlank() }
+                        ?.let { folderPrefix + it }
+                }
+            }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+        } else emptyList()
+    }
+    val directFolderTracks = remember(visibleTracks, libraryCategory, selectedFolderPath) {
+        if (libraryCategory == "Folders") {
+            visibleTracks.filter { it.folder.trim('/').equals(selectedFolderPath.trim('/'), ignoreCase = true) }
+        } else emptyList()
+    }
+    val artistAlbumGroups = remember(libraryCategory, selectedLibraryGroup, selectedGroupTracks) {
+        if (libraryCategory == "Artists" && selectedLibraryGroup != null) {
+            selectedGroupTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        } else emptyMap()
+    }
+    val artistTracksToShow = remember(selectedArtistAlbum, artistAlbumGroups, selectedGroupTracks) {
+        selectedArtistAlbum?.let { artistAlbumGroups[it].orEmpty() } ?: selectedGroupTracks
+    }
     val safeDuration = duration.coerceAtLeast(0L)
     val progress = if (safeDuration > 0) {
         position.coerceIn(0L, safeDuration).toFloat()
