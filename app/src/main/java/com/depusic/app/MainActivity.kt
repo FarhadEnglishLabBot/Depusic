@@ -3417,7 +3417,39 @@ private fun LyricsPanel(
                                 (active - 1..active + 1).filter { it in translatedLines.indices }
                             }
                         }
-                        if (displayMode == "full") {
+                        if (displayMode == "karaoke") {
+                            val activeTranslationIndex = timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+                            val activeOriginalLine = timedLines[activeTranslationIndex]
+                            val nextLineTime = timedLines.getOrNull(activeTranslationIndex + 1)?.timeMs
+                                ?: (activeOriginalLine.timeMs + 4000L)
+                            val estimatedLineDuration = (nextLineTime - activeOriginalLine.timeMs).coerceAtLeast(1000L)
+                            val lineProgress = (
+                                (positionMs - activeOriginalLine.timeMs).toFloat() / estimatedLineDuration.toFloat()
+                            ).coerceIn(0f, 1f)
+                            val translatedCurrentLine = translatedLines.getOrElse(activeTranslationIndex) { "" }
+                            val translatedRevealedChars = (translatedCurrentLine.length * lineProgress)
+                                .toInt().coerceIn(0, translatedCurrentLine.length)
+                            val translatedKaraokeText = androidx.compose.ui.text.buildAnnotatedString {
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = activeColor))
+                                append(translatedCurrentLine.take(translatedRevealedChars))
+                                pop()
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = inactiveColor))
+                                append(translatedCurrentLine.drop(translatedRevealedChars))
+                                pop()
+                            }
+                            Text(
+                                translatedKaraokeText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 22.sp,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            )
+                            Text(
+                                "هماهنگی ترجمه به‌صورت تقریبی و بر اساس زمان‌بندی هر سطر است.",
+                                color = Muted,
+                                fontSize = 9.sp
+                            )
+                        } else if (displayMode == "full") {
                             val translatedListState = rememberLazyListState()
                             val activeTranslationIndex = timedLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
                             LaunchedEffect(record.trackName, activeTranslationIndex, displayMode) {
