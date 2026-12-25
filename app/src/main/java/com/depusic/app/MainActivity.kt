@@ -166,6 +166,9 @@ private data class ExactDuplicateScanResult(
 )
 
 private fun lyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
+    "auto_google_group8_v2_track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
+
+private fun lyricsManualTranslationKey(trackId: Long, sourceText: String): String =
     "track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
 
 private fun findExactDuplicateGroups(
@@ -740,7 +743,7 @@ class MainActivity : ComponentActivity() {
                         parseTimedLyrics(synced).joinToString("\n") { it.text }
                     }?.takeIf { it.isNotBlank() } ?: record?.plainLyrics.orEmpty()
                     if (trackId != null && sourceText.isNotBlank() && editedText.isNotBlank()) {
-                        val key = lyricsTranslationCacheKey(trackId, sourceText)
+                        val key = lyricsManualTranslationKey(trackId, sourceText)
                         getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
                             .edit().putString("manual_$key", editedText).apply()
                         translatedLyrics.value = editedText
@@ -755,8 +758,9 @@ class MainActivity : ComponentActivity() {
                     }?.takeIf { it.isNotBlank() } ?: record?.plainLyrics.orEmpty()
                     if (trackId != null && sourceText.isNotBlank()) {
                         val key = lyricsTranslationCacheKey(trackId, sourceText)
+                        val manualKey = lyricsManualTranslationKey(trackId, sourceText)
                         val prefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
-                        prefs.edit().remove("manual_$key").apply()
+                        prefs.edit().remove("manual_$manualKey").apply()
                         translatedLyrics.value = prefs.getString(key, null)
                         translatedLyricsIsManual.value = false
                     }
@@ -915,10 +919,11 @@ class MainActivity : ComponentActivity() {
                         .takeIf { it.isNotBlank() } ?: result.record.plainLyrics.orEmpty()
                     if (sourceText.isNotBlank()) {
                         val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
+                        val manualCacheKey = lyricsManualTranslationKey(track.id, sourceText)
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
                         val expectedLineCount = sourceText.replace("\r\n", "\n").replace('\r', '\n')
                             .split('\n').size
-                        val manualTranslation = translationPrefs.getString("manual_$cacheKey", null)
+                        val manualTranslation = translationPrefs.getString("manual_$manualCacheKey", null)
                         val manualTranslationValid = !manualTranslation.isNullOrBlank() &&
                             manualTranslation.replace("\r\n", "\n").replace('\r', '\n')
                                 .split('\n').size == expectedLineCount
