@@ -212,6 +212,10 @@ internal object LyricsTranslationRepository {
         }
     }
 
+    private const val MAX_RESPONSE_CHARS = 1_000_000
+
+    private class TranslationResponseTooLargeException : java.io.IOException()
+
     private sealed interface ChunkResult {
         data class Success(val text: String, val sourceLanguage: String?) : ChunkResult
         data class Failure(val message: String, val retryAfterSeconds: Long? = null) : ChunkResult
@@ -260,12 +264,18 @@ internal object LyricsTranslationRepository {
                 return ChunkResult.Failure("Translation service returned an unexpected response.")
             }
 
-            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use {
-                val textBody = it.readText()
-                if (textBody.length > 1_000_000) {
-                    return ChunkResult.Failure("Translation response was too large.")
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                val output = StringBuilder()
+                val buffer = CharArray(8_192)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    if (output.length + count > MAX_RESPONSE_CHARS) {
+                        throw TranslationResponseTooLargeException()
+                    }
+                    output.append(buffer, 0, count)
                 }
-                textBody
+                output.toString()
             }
             val root = JSONArray(body)
             val segments = root.optJSONArray(0)
@@ -288,6 +298,8 @@ internal object LyricsTranslationRepository {
             ChunkResult.Success(translated, root.optString(2).takeUnless {
                 it.isBlank() || it == "null"
             })
+        } catch (_: TranslationResponseTooLargeException) {
+            ChunkResult.Failure("Translation response was too large.")
         } catch (_: java.net.SocketTimeoutException) {
             ChunkResult.Failure("Translation request timed out. Check your connection and retry.")
         } catch (_: java.io.IOException) {
