@@ -166,7 +166,7 @@ private data class ExactDuplicateScanResult(
 )
 
 private fun lyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
-    "auto_google_context12_v3_track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
+    "auto_google_context8_v4_track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
 
 private fun lyricsManualTranslationKey(trackId: Long, sourceText: String): String =
     "track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
