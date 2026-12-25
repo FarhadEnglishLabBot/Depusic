@@ -339,7 +339,7 @@ internal object LyricsTranslationRepository {
             .joinToString("\n") { line ->
                 line
                     .replace(Regex("[ \\t]+([،؛؟])"), "$1")
-                    .replace(Regex("([،؛؟])(?=\\\\S)"), "$1 ")
+                    .replace(Regex("([،؛؟])(?=\\S)"), "$1 ")
                     .trim()
             }
 
