@@ -176,9 +176,9 @@ internal object LyricsTranslationRepository {
                             )) {
                                 is ChunkResult.Success -> {
                                     translatedChunk[sourceIndex] = fallback.text
-                                        .replace("\\r\\n", " ")
-                                        .replace('\\r', ' ')
-                                        .replace('\\n', ' ')
+                                        .replace("\r\n", " ")
+                                        .replace('\r', ' ')
+                                        .replace('\n', ' ')
                                         .replace(Regex("\\s+"), " ")
                                         .trim()
                                 }
