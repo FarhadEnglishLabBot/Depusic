@@ -2,6 +2,9 @@ package com.depusic.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URLEncoder
@@ -221,7 +224,25 @@ internal object LyricsTranslationRepository {
         data class Failure(val message: String, val retryAfterSeconds: Long? = null) : ChunkResult
     }
 
-    private fun translateChunk(
+    // Serialize requests across concurrent translation jobs and leave a small
+    // gap between requests to reduce bursts against the unofficial endpoint.
+    private val requestMutex = Mutex()
+    private var lastRequestAtMs = 0L
+    private const val MIN_REQUEST_INTERVAL_MS = 350L
+
+    private suspend fun translateChunk(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String? = null
+    ): ChunkResult = requestMutex.withLock {
+        val now = System.currentTimeMillis()
+        val waitMs = (MIN_REQUEST_INTERVAL_MS - (now - lastRequestAtMs)).coerceAtLeast(0L)
+        if (waitMs > 0L) delay(waitMs)
+        lastRequestAtMs = System.currentTimeMillis()
+        translateChunkBlocking(text, targetLanguage, sourceLanguage)
+    }
+
+    private fun translateChunkBlocking(
         text: String,
         targetLanguage: String,
         sourceLanguage: String? = null
