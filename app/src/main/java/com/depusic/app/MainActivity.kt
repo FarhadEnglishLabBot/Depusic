@@ -916,12 +916,12 @@ class MainActivity : ComponentActivity() {
                     if (sourceText.isNotBlank()) {
                         val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
-                        val expectedTimedLineCount = timedSourceLines.size
+                        val expectedLineCount = sourceText.replace("\r\n", "\n").replace('\r', '\n')
+                            .split('\n').size
                         val manualTranslation = translationPrefs.getString("manual_$cacheKey", null)
                         val manualTranslationValid = !manualTranslation.isNullOrBlank() &&
-                            (expectedTimedLineCount == 0 ||
-                                manualTranslation.replace("\r\n", "\n").replace('\r', '\n')
-                                    .split('\n').size == expectedTimedLineCount)
+                            manualTranslation.replace("\r\n", "\n").replace('\r', '\n')
+                                .split('\n').size == expectedLineCount
                         if (manualTranslationValid) {
                             translatedLyrics.value = manualTranslation.orEmpty()
                             translatedLyricsIsManual.value = true
@@ -930,9 +930,8 @@ class MainActivity : ComponentActivity() {
                         }
                         val cachedTranslation = translationPrefs.getString(cacheKey, null)
                         val cachedTranslationValid = !cachedTranslation.isNullOrBlank() &&
-                            (expectedTimedLineCount == 0 ||
-                                cachedTranslation.replace("\r\n", "\n").replace('\r', '\n')
-                                    .split('\n').size == expectedTimedLineCount)
+                            cachedTranslation.replace("\r\n", "\n").replace('\r', '\n')
+                                .split('\n').size == expectedLineCount
                         if (cachedTranslationValid) {
                             translatedLyrics.value = cachedTranslation.orEmpty()
                             translatedLyricsIsManual.value = false
@@ -944,11 +943,10 @@ class MainActivity : ComponentActivity() {
                             translationPrefs.edit().remove(cacheKey).apply()
                         }
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
-                        val translationResult = if (timedSourceLines.isNotEmpty()) {
-                            LyricsTranslationRepository.translateLinesToPersian(timedSourceLines)
-                        } else {
-                            LyricsTranslationRepository.translateToPersian(sourceText)
-                        }
+                        val sourceLines = sourceText.replace("\r\n", "\n").replace('\r', '\n')
+                            .split('\n')
+                        val translationResult =
+                            LyricsTranslationRepository.translateLinesToPersian(sourceLines)
                         when (val translation = translationResult) {
                             is LyricsTranslationResult.Translated -> {
                                 if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
@@ -990,11 +988,9 @@ class MainActivity : ComponentActivity() {
         lyricsLookupJob?.cancel()
         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
         lyricsLookupJob = lifecycleScope.launch {
-            val result = if (timedSourceLines.isNotEmpty()) {
-                LyricsTranslationRepository.translateLinesToPersian(timedSourceLines)
-            } else {
-                LyricsTranslationRepository.translateToPersian(sourceText)
-            }
+            val sourceLines = sourceText.replace("\r\n", "\n").replace('\r', '\n')
+                .split('\n')
+            val result = LyricsTranslationRepository.translateLinesToPersian(sourceLines)
             if (mediaController?.currentMediaItem?.mediaId != mediaItem.mediaId) return@launch
             val cacheKey = lyricsTranslationCacheKey(track.id, sourceText)
             val preferences = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
@@ -3756,15 +3752,55 @@ private fun LyricsPanel(
                             }
                         }
                     } else {
-                        Text(
-                            translatedText,
-                            color = inactiveColor,
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp
-                        )
+                        val normalizedTranslation = translatedText
+                            .replace("\r\n", "\n")
+                            .replace('\r', '\n')
+                        val untimedTranslationLines = normalizedTranslation.split('\n')
+                        val visibleTranslationLines = when (displayMode) {
+                            "single" -> untimedTranslationLines.take(1)
+                            "three" -> untimedTranslationLines.take(3)
+                            else -> untimedTranslationLines
+                        }
+                        if (displayMode == "full") {
+                            val untimedTranslationState = rememberLazyListState()
+                            LazyColumn(
+                                state = untimedTranslationState,
+                                modifier = Modifier.fillMaxWidth().height(170.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                itemsIndexed(untimedTranslationLines) { _, line ->
+                                    Text(
+                                        line,
+                                        color = inactiveColor,
+                                        fontSize = 12.sp,
+                                        lineHeight = 19.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                visibleTranslationLines.forEach { line ->
+                                    Text(
+                                        line,
+                                        color = inactiveColor,
+                                        fontSize = 12.sp,
+                                        lineHeight = 19.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                        if (displayMode == "karaoke" && timedLines.isEmpty()) {
+                            Text(
+                                "این آهنگ زمان‌بندی سطر ندارد؛ هماهنگی کاراوکه برای ترجمه ممکن نیست.",
+                                color = Muted,
+                                fontSize = 9.sp
+                            )
+                        }
                         if (timedLines.isNotEmpty()) {
                             Text(
-                                "زمان‌بندی ترجمه با سطرهای اصلی تطبیق نداشت؛ ترجمه جداگانه نمایش داده می‌شود.",
+                                "تعداد سطرهای ترجمه با متن زمان‌بندی‌شده برابر نیست؛ ترجمه جداگانه و سطر‌به‌سطر نمایش داده می‌شود.",
                                 color = Muted,
                                 fontSize = 9.sp
                             )
@@ -3835,10 +3871,14 @@ private fun LyricsPanel(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val expectedLines = record?.syncedLyrics?.let { parseTimedLyrics(it).size } ?: 0
-                        val editedLines = editedTranslation.trim().split('\n').size
+                        val expectedLines = record?.let { currentRecord ->
+                            val syncedCount = currentRecord.syncedLyrics?.let { parseTimedLyrics(it).size } ?: 0
+                            if (syncedCount > 0) syncedCount
+                            else currentRecord.plainLyrics.orEmpty().replace("\r\n", "\n").replace('\r', '\n').split('\n').size
+                        } ?: 0
+                        val editedLines = editedTranslation.replace("\r\n", "\n").replace('\r', '\n').split('\n').size
                         if (expectedLines > 0 && editedLines != expectedLines) {
-                            translationEditError = "برای حفظ هماهنگی، ترجمه باید دقیقاً $expectedLines سطر داشته باشد؛ اکنون $editedLines سطر دارد."
+                            translationEditError = "برای حفظ ترتیب سطرها، ترجمه باید دقیقاً $expectedLines سطر داشته باشد؛ اکنون $editedLines سطر دارد."
                         } else {
                             onSaveTranslation(editedTranslation.trim())
                             showTranslationEditor = false
