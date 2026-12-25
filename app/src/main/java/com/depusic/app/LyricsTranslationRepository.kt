@@ -35,7 +35,7 @@ internal object LyricsTranslationRepository {
     private const val TARGET_LANGUAGE = "fa"
     private const val MAX_INPUT_CHARS = 50_000
     private const val MAX_CHUNK_CHARS = 3_000
-    private const val MAX_CONTEXT_LINES = 12
+    private const val MAX_CONTEXT_LINES = 8
 
     suspend fun translateToPersian(
         lyrics: String,
@@ -145,12 +145,11 @@ internal object LyricsTranslationRepository {
                 continue
             }
 
-            // Detect the language from the first useful lyric group, then keep it
-            // stable across later groups so short lines do not trigger language drift.
+            // Let the service detect the source language independently for each
+            // small group. Lyrics can contain multiple languages or quoted phrases.
             val result = translateChunk(
                 nonBlankChunk.joinToString("\n") { it.second },
-                targetLanguage,
-                detectedLanguage
+                targetLanguage
             )
             when (result) {
                 is ChunkResult.Success -> {
@@ -171,8 +170,7 @@ internal object LyricsTranslationRepository {
                         for ((sourceIndex, sourceLine) in nonBlankChunk) {
                             when (val fallback = translateChunk(
                                 sourceLine,
-                                targetLanguage,
-                                detectedLanguage
+                                targetLanguage
                             )) {
                                 is ChunkResult.Success -> {
                                     translatedChunk[sourceIndex] = fallback.text
