@@ -158,14 +158,38 @@ internal object LyricsTranslationRepository {
                         .replace("\r\n", "\n")
                         .replace('\r', '\n')
                         .split('\n')
-                    if (returnedLines.size != nonBlankChunk.size) {
-                        return@withContext LyricsTranslationResult.Failed(
-                            "The translation service changed the lyric line structure; retry to preserve synchronization."
-                        )
-                    }
                     val translatedChunk = MutableList(sourceChunk.size) { "" }
-                    nonBlankChunk.forEachIndexed { translatedIndex, sourcePair ->
-                        translatedChunk[sourcePair.first] = returnedLines[translatedIndex].trim()
+                    if (returnedLines.size == nonBlankChunk.size) {
+                        nonBlankChunk.forEachIndexed { translatedIndex, sourcePair ->
+                            translatedChunk[sourcePair.first] = returnedLines[translatedIndex].trim()
+                        }
+                    } else {
+                        // If the service merges or splits line breaks, retry only this
+                        // small group one line at a time instead of failing the whole song.
+                        // This fallback sacrifices some context only for the affected group
+                        // and keeps every translated result attached to its original line.
+                        for ((sourceIndex, sourceLine) in nonBlankChunk) {
+                            when (val fallback = translateChunk(
+                                sourceLine,
+                                targetLanguage,
+                                detectedLanguage
+                            )) {
+                                is ChunkResult.Success -> {
+                                    translatedChunk[sourceIndex] = fallback.text
+                                        .replace("\\r\\n", " ")
+                                        .replace('\\r', ' ')
+                                        .replace('\\n', ' ')
+                                        .replace(Regex("\\s+"), " ")
+                                        .trim()
+                                }
+                                is ChunkResult.Failure -> {
+                                    return@withContext LyricsTranslationResult.Failed(
+                                        fallback.message,
+                                        fallback.retryAfterSeconds
+                                    )
+                                }
+                            }
+                        }
                     }
                     translatedLines.addAll(translatedChunk)
                     if (detectedLanguage == null) {
