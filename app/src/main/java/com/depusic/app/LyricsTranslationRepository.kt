@@ -270,13 +270,18 @@ internal object LyricsTranslationRepository {
             val root = JSONArray(body)
             val segments = root.optJSONArray(0)
                 ?: return ChunkResult.Failure("Translation response did not contain translated text.")
-            val translated = buildString {
+            val rawTranslated = buildString {
                 for (index in 0 until segments.length()) {
                     val segment = segments.optJSONArray(index) ?: continue
                     val value = segment.optString(0)
                     if (value != "null") append(value)
                 }
             }.trim()
+            val translated = if (targetLanguage == TARGET_LANGUAGE) {
+                normalizePersianTypography(rawTranslated)
+            } else {
+                rawTranslated
+            }
             if (translated.isBlank()) {
                 return ChunkResult.Failure("Translation service returned an empty result.")
             }
@@ -319,6 +324,24 @@ internal object LyricsTranslationRepository {
         if (current.isNotEmpty()) result += current.toString()
         return result
     }
+
+    /**
+     * Applies conservative Persian-script and punctuation normalization only.
+     * It does not rewrite wording, interpret the song, or alter source lyrics.
+     */
+    private fun normalizePersianTypography(text: String): String =
+        text
+            .replace('ي', 'ی')
+            .replace('ى', 'ی')
+            .replace('ك', 'ک')
+            .replace("\u0640", "")
+            .split('\n')
+            .joinToString("\n") { line ->
+                line
+                    .replace(Regex("[ \\t]+([،؛؟])"), "$1")
+                    .replace(Regex("([،؛؟])(?=\\\\S)"), "$1 ")
+                    .trim()
+            }
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())
