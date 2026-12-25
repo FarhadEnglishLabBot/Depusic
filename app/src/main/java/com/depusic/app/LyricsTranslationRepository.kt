@@ -35,6 +35,7 @@ internal object LyricsTranslationRepository {
     private const val TARGET_LANGUAGE = "fa"
     private const val MAX_INPUT_CHARS = 50_000
     private const val MAX_CHUNK_CHARS = 3_000
+    private const val MAX_CONTEXT_LINES = 12
 
     suspend fun translateToPersian(
         lyrics: String,
@@ -109,11 +110,33 @@ internal object LyricsTranslationRepository {
             )
         }
 
-        val translatedLines = ArrayList<String>(lines.size)
+        val normalizedLines = lines.map { it.replace("\r\n", "\n").replace('\r', '\n').trim() }
+        val translatedLines = ArrayList<String>(normalizedLines.size)
         var detectedLanguage: String? = null
-        for (startIndex in lines.indices step 8) {
-            val endIndex = minOf(startIndex + 8, lines.size)
-            val sourceChunk = lines.subList(startIndex, endIndex)
+        var cursor = 0
+
+        while (cursor < normalizedLines.size) {
+            val chunkStart = cursor
+            var nonBlankCount = 0
+            var chunkChars = 0
+
+            // Keep each request contextual without making it excessively large.
+            // Blank lines are retained but do not consume the context-line budget.
+            while (cursor < normalizedLines.size) {
+                val line = normalizedLines[cursor]
+                if (line.isNotBlank()) {
+                    if (nonBlankCount >= MAX_CONTEXT_LINES ||
+                        (nonBlankCount > 0 && chunkChars + line.length > MAX_CHUNK_CHARS)
+                    ) {
+                        break
+                    }
+                    nonBlankCount++
+                    chunkChars += line.length
+                }
+                cursor++
+            }
+
+            val sourceChunk = normalizedLines.subList(chunkStart, cursor)
             val nonBlankChunk = sourceChunk.mapIndexedNotNull { index, line ->
                 line.takeIf { it.isNotBlank() }?.let { index to it }
             }
@@ -122,7 +145,13 @@ internal object LyricsTranslationRepository {
                 continue
             }
 
-            val result = translateChunk(nonBlankChunk.joinToString("\n") { it.second }, targetLanguage)
+            // Detect the language from the first useful lyric group, then keep it
+            // stable across later groups so short lines do not trigger language drift.
+            val result = translateChunk(
+                nonBlankChunk.joinToString("\n") { it.second },
+                targetLanguage,
+                detectedLanguage
+            )
             when (result) {
                 is ChunkResult.Success -> {
                     val returnedLines = result.text
@@ -139,7 +168,11 @@ internal object LyricsTranslationRepository {
                         translatedChunk[sourcePair.first] = returnedLines[translatedIndex].trim()
                     }
                     translatedLines.addAll(translatedChunk)
-                    if (detectedLanguage == null) detectedLanguage = result.sourceLanguage
+                    if (detectedLanguage == null) {
+                        detectedLanguage = result.sourceLanguage?.takeIf {
+                            it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))
+                        }
+                    }
                 }
                 is ChunkResult.Failure -> {
                     return@withContext LyricsTranslationResult.Failed(
@@ -162,11 +195,22 @@ internal object LyricsTranslationRepository {
         data class Failure(val message: String, val retryAfterSeconds: Long? = null) : ChunkResult
     }
 
-    private fun translateChunk(text: String, targetLanguage: String): ChunkResult {
+    private fun translateChunk(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String? = null
+    ): ChunkResult {
         var connection: HttpURLConnection? = null
         return try {
             val query = buildString {
-                append("client=gtx&sl=auto&tl=")
+                append("client=gtx&sl=")
+                append(
+                    encode(
+                        sourceLanguage?.takeIf { it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?")) }
+                            ?: "auto"
+                    )
+                )
+                append("&tl=")
                 append(encode(targetLanguage))
                 append("&dt=t&q=")
                 append(encode(text))
