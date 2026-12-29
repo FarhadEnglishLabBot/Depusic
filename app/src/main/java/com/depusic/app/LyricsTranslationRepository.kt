@@ -178,34 +178,68 @@ internal object LyricsTranslationRepository {
                         // small group one line at a time instead of failing the whole song.
                         // This fallback sacrifices some context only for the affected group
                         // and keeps every translated result attached to its original line.
-                        for ((sourceIndex, sourceLine) in nonBlankChunk) {
-                            val fallbackSourceLanguage = result.sourceLanguage?.takeIf {
-                                it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))
-                            }
-                            when (val fallback = translateChunk(
-                                sourceLine,
+                        val fallbackSourceLanguage = result.sourceLanguage?.takeIf {
+                            it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))
+                        }
+                        for (fallbackPair in nonBlankChunk.chunked(2)) {
+                            // First retry malformed groups in two-line units. This
+                            // retains a little local context for short lyric fragments.
+                            val pairResult = translateChunk(
+                                fallbackPair.joinToString("\n") { it.second },
                                 targetLanguage,
                                 fallbackSourceLanguage
-                            )) {
+                            )
+                            when (pairResult) {
                                 is ChunkResult.Success -> {
-                                    val fallbackLine = fallback.text
-                                        .replace("\r\n", " ")
-                                        .replace('\r', ' ')
-                                        .replace('\n', ' ')
-                                        .replace(Regex("\\s+"), " ")
-                                        .trim()
-                                    if (fallbackLine.isBlank()) {
-                                        return@withContext LyricsTranslationResult.Failed(
-                                            "The translation service returned an empty line. Please retry."
-                                        )
+                                    val pairLines = pairResult.text
+                                        .replace("\r\n", "\n")
+                                        .replace('\r', '\n')
+                                        .split('\n')
+                                    if (pairLines.size == fallbackPair.size &&
+                                        pairLines.all { it.isNotBlank() }
+                                    ) {
+                                        fallbackPair.forEachIndexed { index, sourcePair ->
+                                            translatedChunk[sourcePair.first] = pairLines[index].trim()
+                                        }
+                                        continue
                                     }
-                                    translatedChunk[sourceIndex] = fallbackLine
                                 }
                                 is ChunkResult.Failure -> {
                                     return@withContext LyricsTranslationResult.Failed(
-                                        fallback.message,
-                                        fallback.retryAfterSeconds
+                                        pairResult.message,
+                                        pairResult.retryAfterSeconds
                                     )
+                                }
+                            }
+
+                            // If even the two-line retry changes line structure,
+                            // fall back to individual lines as the final alignment guard.
+                            for ((sourceIndex, sourceLine) in fallbackPair) {
+                                when (val fallback = translateChunk(
+                                    sourceLine,
+                                    targetLanguage,
+                                    fallbackSourceLanguage
+                                )) {
+                                    is ChunkResult.Success -> {
+                                        val fallbackLine = fallback.text
+                                            .replace("\r\n", " ")
+                                            .replace('\r', ' ')
+                                            .replace('\n', ' ')
+                                            .replace(Regex("\\s+"), " ")
+                                            .trim()
+                                        if (fallbackLine.isBlank()) {
+                                            return@withContext LyricsTranslationResult.Failed(
+                                                "The translation service returned an empty line. Please retry."
+                                            )
+                                        }
+                                        translatedChunk[sourceIndex] = fallbackLine
+                                    }
+                                    is ChunkResult.Failure -> {
+                                        return@withContext LyricsTranslationResult.Failed(
+                                            fallback.message,
+                                            fallback.retryAfterSeconds
+                                        )
+                                    }
                                 }
                             }
                         }
