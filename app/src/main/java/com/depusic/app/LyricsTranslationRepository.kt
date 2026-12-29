@@ -10,6 +10,8 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 internal sealed interface LyricsTranslationResult {
     data class Translated(
@@ -291,7 +293,7 @@ internal object LyricsTranslationRepository {
             if (code == 429) {
                 return ChunkResult.Failure(
                     "The translation service is rate-limiting requests. Please try again later.",
-                    connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1L, 300L)
+                    parseRetryAfterSeconds(connection.getHeaderField("Retry-After"))
                 )
             }
             if (code !in 200..299) {
@@ -392,6 +394,24 @@ internal object LyricsTranslationRepository {
                     .replace(Regex("([،؛؟])(?=\\S)"), "$1 ")
                     .trim()
             }
+
+    private fun parseRetryAfterSeconds(value: String?): Long? {
+        val header = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val numericSeconds = header.toLongOrNull()
+        if (numericSeconds != null) {
+            return numericSeconds.coerceIn(1L, 300L)
+        }
+
+        // HTTP also permits Retry-After as an RFC 1123 date, not only seconds.
+        val retryAtMs = runCatching {
+            ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull() ?: return null
+        val remainingMs = retryAtMs - System.currentTimeMillis()
+        if (remainingMs <= 0L) return null
+        return ((remainingMs + 999L) / 1_000L).coerceIn(1L, 300L)
+    }
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())
