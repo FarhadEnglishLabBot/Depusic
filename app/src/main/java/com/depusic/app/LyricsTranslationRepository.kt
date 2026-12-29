@@ -181,9 +181,22 @@ internal object LyricsTranslationRepository {
                         val fallbackSourceLanguage = result.sourceLanguage?.takeIf {
                             it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))
                         }
-                        for (fallbackPair in nonBlankChunk.chunked(2)) {
-                            // First retry malformed groups in two-line units. This
-                            // retains a little local context for short lyric fragments.
+                        val fallbackPairs = ArrayList<List<Pair<Int, String>>>()
+                        var fallbackCursor = 0
+                        while (fallbackCursor < nonBlankChunk.size) {
+                            val first = nonBlankChunk[fallbackCursor]
+                            val next = nonBlankChunk.getOrNull(fallbackCursor + 1)
+                            if (next != null && next.first == first.first + 1) {
+                                fallbackPairs += listOf(first, next)
+                                fallbackCursor += 2
+                            } else {
+                                fallbackPairs += listOf(first)
+                                fallbackCursor++
+                            }
+                        }
+                        for (fallbackPair in fallbackPairs) {
+                            // Retry in pairs only when the source lines are adjacent.
+                            // A blank source line marks a stanza boundary and is never crossed.
                             val pairResult = translateChunk(
                                 fallbackPair.joinToString("\n") { it.second },
                                 targetLanguage,
