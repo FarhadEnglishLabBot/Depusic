@@ -185,6 +185,15 @@ private fun lyricsManualTranslationKey(trackId: Long, sourceText: String): Strin
 private fun legacyLyricsManualTranslationKey(trackId: Long, sourceText: String): String =
     "track_${trackId}_${legacyLyricsSourceFingerprint(sourceText)}"
 
+private fun isCompleteAutomaticLyricsTranslation(sourceText: String, translatedText: String): Boolean {
+    val sourceLines = sourceText.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    val translatedLines = translatedText.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    return sourceLines.size == translatedLines.size &&
+        sourceLines.indices.all { index ->
+            sourceLines[index].isBlank() || translatedLines[index].isNotBlank()
+        }
+}
+
 private fun findExactDuplicateGroups(
     context: Context,
     candidateGroups: List<List<LocalTrack>>
@@ -971,8 +980,7 @@ class MainActivity : ComponentActivity() {
                                     .apply()
                             }
                         val cachedTranslationValid = !cachedTranslation.isNullOrBlank() &&
-                            cachedTranslation.replace("\r\n", "\n").replace('\r', '\n')
-                                .split('\n').size == expectedLineCount
+                            isCompleteAutomaticLyricsTranslation(sourceText, cachedTranslation)
                         if (cachedTranslationValid) {
                             translatedLyrics.value = cachedTranslation.orEmpty()
                             translatedLyricsIsManual.value = false
