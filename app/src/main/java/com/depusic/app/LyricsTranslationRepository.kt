@@ -130,15 +130,20 @@ internal object LyricsTranslationRepository {
             // Blank lines are retained but do not consume the context-line budget.
             while (cursor < normalizedLines.size) {
                 val line = normalizedLines[cursor]
-                if (line.isNotBlank()) {
-                    if (nonBlankCount >= MAX_CONTEXT_LINES ||
-                        (nonBlankCount > 0 && chunkChars + line.length > MAX_CHUNK_CHARS)
-                    ) {
-                        break
-                    }
-                    nonBlankCount++
-                    chunkChars += line.length
+                if (line.isBlank()) {
+                    cursor++
+                    // Prefer ending a request at a stanza boundary once the group
+                    // already has enough lines to provide useful translation context.
+                    if (nonBlankCount >= 4) break
+                    continue
                 }
+                if (nonBlankCount >= MAX_CONTEXT_LINES ||
+                    (nonBlankCount > 0 && chunkChars + line.length > MAX_CHUNK_CHARS)
+                ) {
+                    break
+                }
+                nonBlankCount++
+                chunkChars += line.length
                 cursor++
             }
 
