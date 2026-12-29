@@ -1225,49 +1225,56 @@ class MainActivity : ComponentActivity() {
                 fun trackKey(folder: String, fileName: String): String =
                     (folder.trim('/') + "/" + fileName.trim('/'))
                         .lowercase().replace('\\', '/')
-                try {
-                    val mediaCursor = contentResolver.query(collection, projection, selection, null, sort)
-                        ?: return@withContext null
-                    mediaCursor.use { cursor ->
-                        mediaStoreScanSucceeded = true
-                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                        val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                        val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                        val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                        val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
-                        val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-                        val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                        val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val hasAudioPermission = ContextCompat.checkSelfPermission(
+                    this@MainActivity, audioPermission()
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasAudioPermission) {
+                    try {
+                        // The Audio collection already contains audio media; IS_MUSIC can exclude
+                        // valid tracks whose media scanner did not set that flag.
+                        val mediaCursor = contentResolver.query(collection, projection, null, null, sort)
+                            ?: return@withContext null
+                        mediaCursor.use { cursor ->
+                            mediaStoreScanSucceeded = true
+                            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                            val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
+                            val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                            val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
 
-                        while (cursor.moveToNext()) {
-                            existingTrackKeys.add(
-                                trackKey(
-                                    cursor.getString(folderCol).orEmpty(),
-                                    cursor.getString(displayNameCol).orEmpty()
+                            while (cursor.moveToNext()) {
+                                existingTrackKeys.add(
+                                    trackKey(
+                                        cursor.getString(folderCol).orEmpty(),
+                                        cursor.getString(displayNameCol).orEmpty()
+                                    )
                                 )
-                            )
-                            val id = cursor.getLong(idCol)
-                            val title = cursor.getString(titleCol) ?: "Unknown title"
-                            val artist = cursor.getString(artistCol)
-                                ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
-                            val album = cursor.getString(albumCol)
-                                ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
-                            val rawFolder = cursor.getString(folderCol).orEmpty()
-                            val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                rawFolder.trim('/')
-                            } else {
-                                rawFolder.substringBeforeLast('/')
-                                    .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
-                                    .trim('/')
-                            }.ifBlank { "Unknown folder" }
-                            val albumId = cursor.getLong(albumIdCol)
-                            val duration = cursor.getLong(durationCol)
-                            val uri = Uri.withAppendedPath(collection, id.toString())
-                            collected += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
+                                val id = cursor.getLong(idCol)
+                                val title = cursor.getString(titleCol) ?: "Unknown title"
+                                val artist = cursor.getString(artistCol)
+                                    ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
+                                val album = cursor.getString(albumCol)
+                                    ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
+                                val rawFolder = cursor.getString(folderCol).orEmpty()
+                                val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    rawFolder.trim('/')
+                                } else {
+                                    rawFolder.substringBeforeLast('/')
+                                        .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                        .trim('/')
+                                }.ifBlank { "Unknown folder" }
+                                val albumId = cursor.getLong(albumIdCol)
+                                val duration = cursor.getLong(durationCol)
+                                val uri = Uri.withAppendedPath(collection, id.toString())
+                                collected += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
+                            }
                         }
+                    } catch (_: Exception) {
+                        return@withContext null
                     }
-                } catch (_: Exception) {
-                    return@withContext null
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
@@ -1825,6 +1832,18 @@ private fun DepusicApp(
     ) { granted ->
         hasPermission = granted
         onPermissionResult(granted)
+    }
+    val permissionContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        val prefs = permissionContext.getSharedPreferences("DepusicPermissions", Context.MODE_PRIVATE)
+        val alreadyRequested = prefs.getBoolean("audioPermissionRequested", false)
+        if (!hasPermission && !alreadyRequested) {
+            prefs.edit().putBoolean("audioPermissionRequested", true).apply()
+            permissionLauncher.launch(
+                if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+                else Manifest.permission.READ_EXTERNAL_STORAGE
+            )
+        }
     }
     val tabs = listOf("Home", "Library", "Playlists", "Settings")
     val hiddenUriSet = remember(hiddenTrackUris) { hiddenTrackUris.toSet() }
