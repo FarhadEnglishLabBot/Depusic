@@ -234,6 +234,23 @@ internal object LyricsTranslationRepository {
         text: String,
         targetLanguage: String,
         sourceLanguage: String? = null
+    ): ChunkResult {
+        val firstAttempt = performRateLimitedRequest(text, targetLanguage, sourceLanguage)
+        val retryDelaySeconds = (firstAttempt as? ChunkResult.Failure)
+            ?.retryAfterSeconds
+            ?.takeIf { it in 1L..15L }
+            ?: return firstAttempt
+
+        // Retry a single HTTP 429 only when the server supplies a short,
+        // explicit Retry-After value. Never create an unbounded retry loop.
+        delay(retryDelaySeconds * 1_000L)
+        return performRateLimitedRequest(text, targetLanguage, sourceLanguage)
+    }
+
+    private suspend fun performRateLimitedRequest(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String?
     ): ChunkResult = requestMutex.withLock {
         val now = System.currentTimeMillis()
         val waitMs = (MIN_REQUEST_INTERVAL_MS - (now - lastRequestAtMs)).coerceAtLeast(0L)
