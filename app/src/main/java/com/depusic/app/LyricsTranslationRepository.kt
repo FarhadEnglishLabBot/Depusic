@@ -174,9 +174,13 @@ internal object LyricsTranslationRepository {
                         // This fallback sacrifices some context only for the affected group
                         // and keeps every translated result attached to its original line.
                         for ((sourceIndex, sourceLine) in nonBlankChunk) {
+                            val fallbackSourceLanguage = result.sourceLanguage?.takeIf {
+                                it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))
+                            }
                             when (val fallback = translateChunk(
                                 sourceLine,
-                                targetLanguage
+                                targetLanguage,
+                                fallbackSourceLanguage
                             )) {
                                 is ChunkResult.Success -> {
                                     val fallbackLine = fallback.text
