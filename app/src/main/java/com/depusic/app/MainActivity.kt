@@ -885,15 +885,29 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            var lastPlaybackCheckpointAt = 0L
             while (true) {
                 val controller = mediaController
                 if (controller != null) {
-                    currentPosition.value = controller.currentPosition.coerceAtLeast(0L)
-                    totalDuration.value = controller.duration.takeIf { it > 0 } ?: 0L
-                    isPlaying.value = controller.isPlaying
-                    currentQueueIndex.value = controller.currentMediaItemIndex
-                    currentTrackId.value = controller.currentMediaItem?.mediaId?.toLongOrNull()
-                    savePlaybackState()
+                    val position = controller.currentPosition.coerceAtLeast(0L)
+                    val duration = controller.duration.takeIf { it > 0 } ?: 0L
+                    val playing = controller.isPlaying
+                    val queueIndex = controller.currentMediaItemIndex
+                    val trackId = controller.currentMediaItem?.mediaId?.toLongOrNull()
+
+                    if (currentPosition.value != position) currentPosition.value = position
+                    if (totalDuration.value != duration) totalDuration.value = duration
+                    if (isPlaying.value != playing) isPlaying.value = playing
+                    if (currentQueueIndex.value != queueIndex) currentQueueIndex.value = queueIndex
+                    if (currentTrackId.value != trackId) currentTrackId.value = trackId
+
+                    // Persist checkpoints less often; pause, track changes, onStop and onDestroy
+                    // still save immediately, so resume accuracy and safety are retained.
+                    val now = System.currentTimeMillis()
+                    if (playing && now - lastPlaybackCheckpointAt >= 5000L) {
+                        savePlaybackState()
+                        lastPlaybackCheckpointAt = now
+                    }
                 }
                 delay(1000)
             }
@@ -1853,8 +1867,15 @@ private fun DepusicApp(
     val hiddenTracks = remember(tracks, hiddenUriSet) {
         tracks.filter { it.uri.toString() in hiddenUriSet }
     }
-    val potentialDuplicateGroups = remember(libraryTracks) {
-        detectPotentialDuplicateGroups(libraryTracks)
+    var potentialDuplicateGroups by remember { mutableStateOf(emptyList<List<LocalTrack>>()) }
+    LaunchedEffect(libraryTracks, showPotentialDuplicates) {
+        if (showPotentialDuplicates) {
+            potentialDuplicateGroups = withContext(Dispatchers.Default) {
+                detectPotentialDuplicateGroups(libraryTracks)
+            }
+        } else {
+            potentialDuplicateGroups = emptyList()
+        }
     }
     var exactDuplicateGroups by remember(tracks.map { it.id }) {
         mutableStateOf(emptyList<List<LocalTrack>>())
