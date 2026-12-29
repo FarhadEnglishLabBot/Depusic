@@ -547,6 +547,7 @@ class MainActivity : ComponentActivity() {
     private val playlistPlaybackNotice = mutableStateOf("")
     private val backupMessage = mutableStateOf("")
     private var lastLibraryScanAt = 0L
+    private var libraryScanJob: Job? = null
     private var playbackRestoreAttempted = false
 
     private val backupExportLauncher = registerForActivityResult(
@@ -1212,10 +1213,15 @@ class MainActivity : ComponentActivity() {
     private fun loadLocalTracks() {
         lastLibraryScanAt = System.currentTimeMillis()
         val selectedFolderUris = folderSources.toList()
-        lifecycleScope.launch {
+        libraryScanJob?.cancel()
+        libraryScanJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val collected = mutableListOf<LocalTrack>()
-                val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
                 val folderPathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     MediaStore.MediaColumns.RELATIVE_PATH
                 } else {
@@ -1231,163 +1237,170 @@ class MainActivity : ComponentActivity() {
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.MediaColumns.DISPLAY_NAME
                 )
-                val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
                 val sort = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-
                 var mediaStoreScanSucceeded = false
                 val existingTrackKeys = mutableSetOf<String>()
                 fun trackKey(folder: String, fileName: String): String =
                     (folder.trim('/') + "/" + fileName.trim('/'))
-                        .lowercase().replace('\\', '/')
+                        .lowercase().replace('\\\\', '/')
+
                 val hasAudioPermission = ContextCompat.checkSelfPermission(
                     this@MainActivity, audioPermission()
                 ) == PackageManager.PERMISSION_GRANTED
+
+                // MediaStore is the fast, system-indexed source for the device music library.
+                // A failed query must not prevent the independent SAF folder scan.
                 if (hasAudioPermission) {
                     try {
-                        // The Audio collection already contains audio media; IS_MUSIC can exclude
-                        // valid tracks whose media scanner did not set that flag.
-                        val mediaCursor = contentResolver.query(collection, projection, null, null, sort)
-                            ?: return@withContext null
-                        mediaCursor.use { cursor ->
-                            mediaStoreScanSucceeded = true
-                            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                            val folderCol = cursor.getColumnIndexOrThrow(folderPathColumn)
-                            val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-                            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                            val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val cursor = contentResolver.query(collection, projection, null, null, sort)
+                        if (cursor != null) {
+                            cursor.use {
+                                mediaStoreScanSucceeded = true
+                                val idCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                                val titleCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                                val artistCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                                val albumCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                                val folderCol = it.getColumnIndexOrThrow(folderPathColumn)
+                                val albumIdCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                                val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                                val displayNameCol = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
 
-                            while (cursor.moveToNext()) {
-                                existingTrackKeys.add(
-                                    trackKey(
-                                        cursor.getString(folderCol).orEmpty(),
-                                        cursor.getString(displayNameCol).orEmpty()
+                                while (it.moveToNext()) {
+                                    val rawFolder = it.getString(folderCol).orEmpty()
+                                    val displayName = it.getString(displayNameCol).orEmpty()
+                                    existingTrackKeys.add(trackKey(rawFolder, displayName))
+                                    val id = it.getLong(idCol)
+                                    val title = it.getString(titleCol)
+                                        ?.takeIf { value -> value.isNotBlank() } ?: displayName.substringBeforeLast('.', displayName)
+                                    val artist = it.getString(artistCol)
+                                        ?.takeUnless { value -> value == "<unknown>" || value.isBlank() }
+                                        ?: "Unknown artist"
+                                    val album = it.getString(albumCol)
+                                        ?.takeUnless { value -> value == "<unknown>" || value.isBlank() }
+                                        ?: "Unknown album"
+                                    val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        rawFolder.trim('/')
+                                    } else {
+                                        rawFolder.substringBeforeLast('/')
+                                            .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                            .trim('/')
+                                    }.ifBlank { "Unknown folder" }
+                                    val uri = Uri.withAppendedPath(collection, id.toString())
+                                    collected += LocalTrack(
+                                        id, title, artist, album, folder,
+                                        it.getLong(albumIdCol), it.getLong(durationCol), uri
                                     )
-                                )
-                                val id = cursor.getLong(idCol)
-                                val title = cursor.getString(titleCol) ?: "Unknown title"
-                                val artist = cursor.getString(artistCol)
-                                    ?.takeUnless { it == "<unknown>" } ?: "Unknown artist"
-                                val album = cursor.getString(albumCol)
-                                    ?.takeUnless { it == "<unknown>" || it.isBlank() } ?: "Unknown album"
-                                val rawFolder = cursor.getString(folderCol).orEmpty()
-                                val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    rawFolder.trim('/')
-                                } else {
-                                    rawFolder.substringBeforeLast('/')
-                                        .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
-                                        .trim('/')
-                                }.ifBlank { "Unknown folder" }
-                                val albumId = cursor.getLong(albumIdCol)
-                                val duration = cursor.getLong(durationCol)
-                                val uri = Uri.withAppendedPath(collection, id.toString())
-                                collected += LocalTrack(id, title, artist, album, folder, albumId, duration, uri)
+                                }
                             }
                         }
                     } catch (_: Exception) {
-                        return@withContext null
+                        mediaStoreScanSucceeded = false
                     }
                 }
 
                 val existingUris = collected.mapTo(mutableSetOf()) { it.uri.toString() }
                 val usedTrackIds = collected.mapTo(mutableSetOf()) { it.id }
-                val roots = selectedFolderUris.mapNotNull { source ->
-                    try {
-                        val treeUri = Uri.parse(source)
-                        val root = DocumentFile.fromTreeUri(this@MainActivity, treeUri)
-                            ?: return@mapNotNull null
-                        val documentId = try {
-                            Uri.decode(DocumentsContract.getTreeDocumentId(treeUri))
-                        } catch (_: Exception) {
-                            ""
-                        }
-                        val relativeRoot = when {
-                            documentId.startsWith("raw:", ignoreCase = true) -> {
-                                documentId.removePrefix("raw:")
-                                    .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
-                                    .trim('/')
-                            }
-                            ':' in documentId -> documentId.substringAfter(':').trim('/')
-                            else -> ""
-                        }
-                        val rootPath = relativeRoot.ifBlank {
-                            root.name?.takeIf { it.isNotBlank() } ?: "Selected folder"
-                        }
-                        root to rootPath
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                if (roots.size != selectedFolderUris.size) return@withContext null
-                val stack = ArrayDeque<Pair<DocumentFile, String>>()
-                roots.forEach { (root, rootPath) -> stack.add(root to rootPath) }
-                var scannedCount = 0
-                var visitedEntries = 0
-                var folderScanFailed = false
-                while (stack.isNotEmpty() && scannedCount < 5000 && visitedEntries < 10000) {
-                    val (directory, path) = stack.removeLast()
-                    val children = try {
-                        directory.listFiles()
-                    } catch (_: Exception) {
-                        folderScanFailed = true
-                        emptyArray()
-                    }
-                    if (folderScanFailed) break
-                    for (child in children) {
-                        visitedEntries++
-                        if (scannedCount >= 5000 || visitedEntries >= 10000) break
-                        if (child.isDirectory) {
-                            stack.add(child to "$path/${child.name ?: "Folder"}")
-                        } else if (child.isFile) {
-                            val mime = child.type.orEmpty()
-                            val name = child.name.orEmpty()
-                            val isAudio = mime.startsWith("audio/") ||
-                                name.substringAfterLast('.', "").lowercase() in
-                                setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff")
-                            if (!isAudio) continue
-                            val uri = child.uri
-                            if (!existingUris.add(uri.toString())) continue
-                            val canonicalKey = trackKey(path, name)
-                            if (!existingTrackKeys.add(canonicalKey)) continue
-                            scannedCount++
-                            val metadata = MediaMetadataRetriever()
-                            var title = name.substringBeforeLast('.', name)
-                            var artist = "Unknown artist"
-                            var album = "Unknown album"
-                            var duration = 0L
-                            try {
-                                metadata.setDataSource(this@MainActivity, uri)
-                                title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                                    ?.takeIf { it.isNotBlank() } ?: title
-                                artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                                    ?.takeIf { it.isNotBlank() } ?: artist
-                                album = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                                    ?.takeIf { it.isNotBlank() } ?: album
-                                duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                                    ?.toLongOrNull() ?: 0L
+                var folderScanComplete = true
+                val shouldUseFolderFallback = !mediaStoreScanSucceeded || collected.isEmpty()
+
+                if (shouldUseFolderFallback && selectedFolderUris.isNotEmpty()) {
+                    val roots = selectedFolderUris.mapNotNull { source ->
+                        try {
+                            val treeUri = Uri.parse(source)
+                            val root = DocumentFile.fromTreeUri(this@MainActivity, treeUri)
+                                ?: return@mapNotNull null
+                            val documentId = try {
+                                DocumentsContract.getTreeDocumentId(treeUri)
                             } catch (_: Exception) {
-                            } finally {
-                                try { metadata.release() } catch (_: Exception) {}
+                                ""
                             }
-                            var stableId = -(uri.toString().hashCode().toLong().let { kotlin.math.abs(it) + 1L })
-                            while (!usedTrackIds.add(stableId)) {
-                                stableId = if (stableId == Long.MIN_VALUE) -1L else stableId - 1L
-                            }
-                            collected += LocalTrack(
-                                stableId, title, artist, album, path, -1L, duration, uri
-                            )
+                            val rootPath = when {
+                                documentId.startsWith("raw:", ignoreCase = true) ->
+                                    documentId.removePrefix("raw:")
+                                        .removePrefix(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                                        .trim('/')
+                                ':' in documentId -> documentId.substringAfter(':').trim('/')
+                                else -> root.name?.takeIf { it.isNotBlank() } ?: "Selected folder"
+                            }.ifBlank { root.name?.takeIf { it.isNotBlank() } ?: "Selected folder" }
+                            root to rootPath
+                        } catch (_: Exception) {
+                            null
                         }
                     }
+                    if (roots.size != selectedFolderUris.size) folderScanComplete = false
+
+                    val stack = ArrayDeque<Pair<DocumentFile, String>>()
+                    roots.forEach { (root, rootPath) -> stack.add(root to rootPath) }
+                    var scannedCount = 0
+                    var visitedEntries = 0
+                    while (stack.isNotEmpty()) {
+                        if (scannedCount >= 5000 || visitedEntries >= 10000) {
+                            folderScanComplete = false
+                            break
+                        }
+                        val (directory, path) = stack.removeLast()
+                        val children = try {
+                            directory.listFiles()
+                        } catch (_: Exception) {
+                            folderScanComplete = false
+                            continue
+                        }
+                        for (child in children) {
+                            visitedEntries++
+                            if (scannedCount >= 5000 || visitedEntries >= 10000) {
+                                folderScanComplete = false
+                                break
+                            }
+                            if (child.isDirectory) {
+                                stack.add(child to "$path/${child.name ?: "Folder"}")
+                            } else if (child.isFile) {
+                                val name = child.name.orEmpty()
+                                val extension = name.substringAfterLast('.', "").lowercase()
+                                val isAudio = child.type.orEmpty().startsWith("audio/") ||
+                                    extension in setOf(
+                                        "mp3", "m4a", "aac", "flac", "ogg", "opus",
+                                        "wav", "wma", "aiff", "aif", "amr", "3gp",
+                                        "mp4", "mka", "mid", "midi"
+                                    )
+                                if (!isAudio) continue
+                                val uri = child.uri
+                                if (!existingUris.add(uri.toString())) continue
+                                if (!existingTrackKeys.add(trackKey(path, name))) continue
+
+                                scannedCount++
+                                var title = name.substringBeforeLast('.', name)
+                                var artist = "Unknown artist"
+                                var album = "Unknown album"
+                                var duration = 0L
+                                val metadata = MediaMetadataRetriever()
+                                try {
+                                    metadata.setDataSource(this@MainActivity, uri)
+                                    title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                        ?.takeIf { it.isNotBlank() } ?: title
+                                    artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                        ?.takeIf { it.isNotBlank() } ?: artist
+                                    album = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                                        ?.takeIf { it.isNotBlank() } ?: album
+                                    duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                        ?.toLongOrNull() ?: 0L
+                                } catch (_: Exception) {
+                                } finally {
+                                    try { metadata.release() } catch (_: Exception) {}
+                                }
+
+                                var stableId = -(uri.toString().hashCode().toLong().let { kotlin.math.abs(it) + 1L })
+                                while (!usedTrackIds.add(stableId)) {
+                                    stableId = if (stableId == Long.MIN_VALUE) -1L else stableId - 1L
+                                }
+                                collected += LocalTrack(stableId, title, artist, album, path, -1L, duration, uri)
+                            }
+                        }
+                    }
+                    if (stack.isNotEmpty()) folderScanComplete = false
                 }
-                // Never publish a partial folder scan: doing so could falsely mark unvisited tracks as missing.
-                if (folderScanFailed || scannedCount >= 5000 || visitedEntries >= 10000 || stack.isNotEmpty()) {
-                    return@withContext null
-                }
-                // Re-add explicitly relinked files using their original IDs so playlists and favorites remain connected.
+
                 val restoredItems = MissingTrackStore.loadRestored(this@MainActivity)
-                if (!mediaStoreScanSucceeded && roots.isEmpty() && restoredItems.isEmpty()) {
+                if (!mediaStoreScanSucceeded && selectedFolderUris.isEmpty() && restoredItems.isEmpty()) {
                     return@withContext null
                 }
                 restoredItems.forEach { restored ->
@@ -1401,20 +1414,23 @@ class MainActivity : ComponentActivity() {
                     collected.removeAll { it.uri == restored.uri }
                     collected.add(
                         LocalTrack(
-                            restored.id,
-                            restored.title,
-                            restored.artist,
-                            restored.album,
-                            "Restored files",
-                            -1L,
-                            restored.duration,
-                            restored.uri
+                            restored.id, restored.title, restored.artist, restored.album,
+                            "Restored files", -1L, restored.duration, restored.uri
                         )
                     )
                 }
-                collected.sortedBy { it.title.lowercase() }
+
+                val scanComplete = when {
+                    mediaStoreScanSucceeded && !shouldUseFolderFallback -> true
+                    mediaStoreScanSucceeded && shouldUseFolderFallback -> folderScanComplete
+                    else -> selectedFolderUris.isNotEmpty() && folderScanComplete
+                }
+                collected.sortedBy { it.title.lowercase() } to scanComplete
             }
+
             if (result != null) {
+                val tracksFound = result.first
+                val scanComplete = result.second
                 val hasAudioAccess = ContextCompat.checkSelfPermission(
                     this@MainActivity, audioPermission()
                 ) == PackageManager.PERMISSION_GRANTED
@@ -1422,9 +1438,15 @@ class MainActivity : ComponentActivity() {
                     append("audio=").append(hasAudioAccess)
                     selectedFolderUris.sorted().forEach { append("|folder=").append(it) }
                 }
-                val updatedMissing = MissingTrackStore.update(this@MainActivity, result, sourceSignature)
+                // An incomplete scan may still contribute playable tracks, but must never
+                // overwrite the last complete snapshot or create false "missing" entries.
+                val updatedMissing = if (scanComplete) {
+                    MissingTrackStore.update(this@MainActivity, tracksFound, sourceSignature)
+                } else {
+                    MissingTrackStore.load(this@MainActivity)
+                }
                 tracks.clear()
-                tracks.addAll(result)
+                tracks.addAll(tracksFound)
                 missingTracks.clear()
                 missingTracks.addAll(updatedMissing)
                 restorePlaybackStateIfReady()
@@ -1895,8 +1917,8 @@ private fun DepusicApp(
     val duplicateScope = rememberCoroutineScope()
     val duplicateContext = LocalContext.current
     val normalizedLibraryQuery = remember(libraryQuery) { libraryQuery.trim() }
-    val filteredTracks = remember(libraryTracks, favorites, showFavoritesOnly, normalizedLibraryQuery) {
-        libraryTracks.filter { track ->
+    val filteredTracks = remember(libraryTracks, favorites, showFavoritesOnly, normalizedLibraryQuery, selectedTab) {
+        if (selectedTab != 1) emptyList() else libraryTracks.filter { track ->
             (!showFavoritesOnly || track.id in favorites) &&
                 (normalizedLibraryQuery.isBlank() ||
                     track.title.contains(normalizedLibraryQuery, ignoreCase = true) ||
@@ -1905,8 +1927,8 @@ private fun DepusicApp(
                     track.folder.contains(normalizedLibraryQuery, ignoreCase = true))
         }
     }
-    val visibleTracks = remember(filteredTracks, librarySort) {
-        when (librarySort) {
+    val visibleTracks = remember(filteredTracks, librarySort, selectedTab) {
+        if (selectedTab != 1) emptyList() else when (librarySort) {
             1 -> filteredTracks.sortedBy { it.artist.lowercase() }
             2 -> filteredTracks.sortedByDescending { it.duration }
             else -> filteredTracks.sortedBy { it.title.lowercase() }
@@ -1917,8 +1939,8 @@ private fun DepusicApp(
         2 -> "Longest"
         else -> "Title"
     }
-    val libraryGroups = remember(visibleTracks, libraryCategory) {
-        when (libraryCategory) {
+    val libraryGroups = remember(visibleTracks, libraryCategory, selectedTab) {
+        if (selectedTab != 1) emptyMap() else when (libraryCategory) {
             "Albums" -> visibleTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
             "Artists" -> visibleTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
             "Folders" -> visibleTracks.groupBy { it.folder }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
