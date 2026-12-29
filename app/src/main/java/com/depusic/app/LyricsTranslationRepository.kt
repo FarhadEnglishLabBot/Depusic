@@ -163,7 +163,7 @@ internal object LyricsTranslationRepository {
                         .replace('\r', '\n')
                         .split('\n')
                     val translatedChunk = MutableList(sourceChunk.size) { "" }
-                    if (returnedLines.size == nonBlankChunk.size) {
+                    if (returnedLines.size == nonBlankChunk.size && returnedLines.all { it.isNotBlank() }) {
                         nonBlankChunk.forEachIndexed { translatedIndex, sourcePair ->
                             translatedChunk[sourcePair.first] = returnedLines[translatedIndex].trim()
                         }
@@ -178,12 +178,18 @@ internal object LyricsTranslationRepository {
                                 targetLanguage
                             )) {
                                 is ChunkResult.Success -> {
-                                    translatedChunk[sourceIndex] = fallback.text
+                                    val fallbackLine = fallback.text
                                         .replace("\r\n", " ")
                                         .replace('\r', ' ')
                                         .replace('\n', ' ')
                                         .replace(Regex("\\s+"), " ")
                                         .trim()
+                                    if (fallbackLine.isBlank()) {
+                                        return@withContext LyricsTranslationResult.Failed(
+                                            "The translation service returned an empty line. Please retry."
+                                        )
+                                    }
+                                    translatedChunk[sourceIndex] = fallbackLine
                                 }
                                 is ChunkResult.Failure -> {
                                     return@withContext LyricsTranslationResult.Failed(
