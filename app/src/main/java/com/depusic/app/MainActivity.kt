@@ -174,6 +174,9 @@ private fun legacyLyricsSourceFingerprint(sourceText: String): String =
     sourceText.hashCode().toUInt().toString(16)
 
 private fun lyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
+    "auto_google_stanza_v5_track_${trackId}_${lyricsSourceFingerprint(sourceText)}"
+
+private fun obsoleteLyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
     "auto_google_context8_v4_track_${trackId}_${lyricsSourceFingerprint(sourceText)}"
 
 private fun legacyLyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
@@ -971,14 +974,15 @@ class MainActivity : ComponentActivity() {
                             translationMessage.value = ""
                             return@launch
                         }
+                        // The stanza-aware translation strategy changes request context.
+                        // Discard older automatic translations so they are regenerated with v5.
+                        val obsoleteCacheKey = obsoleteLyricsTranslationCacheKey(track.id, sourceText)
                         val legacyCacheKey = legacyLyricsTranslationCacheKey(track.id, sourceText)
+                        translationPrefs.edit()
+                            .remove(obsoleteCacheKey)
+                            .remove(legacyCacheKey)
+                            .apply()
                         val cachedTranslation = translationPrefs.getString(cacheKey, null)
-                            ?: translationPrefs.getString(legacyCacheKey, null)?.also { legacyValue ->
-                                translationPrefs.edit()
-                                    .putString(cacheKey, legacyValue)
-                                    .remove(legacyCacheKey)
-                                    .apply()
-                            }
                         val cachedTranslationValid = !cachedTranslation.isNullOrBlank() &&
                             isCompleteAutomaticLyricsTranslation(sourceText, cachedTranslation)
                         if (cachedTranslationValid) {
@@ -991,6 +995,7 @@ class MainActivity : ComponentActivity() {
                             // Remove invalid automatic cache data; retain manual edits for recovery.
                             translationPrefs.edit()
                                 .remove(cacheKey)
+                                .remove(obsoleteCacheKey)
                                 .remove(legacyCacheKey)
                                 .apply()
                         }
