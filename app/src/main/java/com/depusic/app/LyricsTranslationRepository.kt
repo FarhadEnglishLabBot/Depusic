@@ -10,6 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -237,6 +238,27 @@ internal object LyricsTranslationRepository {
     private val requestMutex = Mutex()
     private var lastRequestAtMs = 0L
     private const val MIN_REQUEST_INTERVAL_MS = 350L
+    private const val MAX_CACHED_CHUNKS = 128
+
+    // A small in-memory LRU avoids retranslating identical chorus/refrain chunks
+    // across tracks or overlapping UI requests. Only successful results are kept.
+    // Access is serialized by requestMutex; the cache is discarded with the process.
+    private val successfulChunkCache =
+        object : LinkedHashMap<String, ChunkResult.Success>(MAX_CACHED_CHUNKS, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ChunkResult.Success>?
+            ): Boolean = size > MAX_CACHED_CHUNKS
+        }
+
+    private fun chunkCacheKey(text: String, targetLanguage: String, sourceLanguage: String?): String {
+        val effectiveSource = sourceLanguage
+            ?.takeIf { it.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?")) }
+            ?: "auto"
+        val payload = "$targetLanguage|$effectiveSource|$text"
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(payload.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
 
     private suspend fun translateChunk(
         text: String,
@@ -260,11 +282,19 @@ internal object LyricsTranslationRepository {
         targetLanguage: String,
         sourceLanguage: String?
     ): ChunkResult = requestMutex.withLock {
+        val cacheKey = chunkCacheKey(text, targetLanguage, sourceLanguage)
+        successfulChunkCache[cacheKey]?.let { return@withLock it }
+
         val now = System.currentTimeMillis()
         val waitMs = (MIN_REQUEST_INTERVAL_MS - (now - lastRequestAtMs)).coerceAtLeast(0L)
         if (waitMs > 0L) delay(waitMs)
         lastRequestAtMs = System.currentTimeMillis()
-        translateChunkBlocking(text, targetLanguage, sourceLanguage)
+
+        val result = translateChunkBlocking(text, targetLanguage, sourceLanguage)
+        if (result is ChunkResult.Success) {
+            successfulChunkCache[cacheKey] = result
+        }
+        result
     }
 
     private fun translateChunkBlocking(
