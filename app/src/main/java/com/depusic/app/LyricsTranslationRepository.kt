@@ -131,10 +131,10 @@ internal object LyricsTranslationRepository {
             while (cursor < normalizedLines.size) {
                 val line = normalizedLines[cursor]
                 if (line.isBlank()) {
+                    // Never combine separate lyric stanzas in one translation request.
+                    // Even short stanzas stay independent to avoid mixing unrelated context.
+                    if (nonBlankCount > 0) break
                     cursor++
-                    // Prefer ending a request at a stanza boundary once the group
-                    // already has enough lines to provide useful translation context.
-                    if (nonBlankCount >= 4) break
                     continue
                 }
                 if (nonBlankCount >= MAX_CONTEXT_LINES ||
