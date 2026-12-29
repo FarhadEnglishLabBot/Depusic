@@ -165,11 +165,25 @@ private data class ExactDuplicateScanResult(
     val unreadableCount: Int
 )
 
+private fun lyricsSourceFingerprint(sourceText: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(sourceText.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+private fun legacyLyricsSourceFingerprint(sourceText: String): String =
+    sourceText.hashCode().toUInt().toString(16)
+
 private fun lyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
-    "auto_google_context8_v4_track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
+    "auto_google_context8_v4_track_${trackId}_${lyricsSourceFingerprint(sourceText)}"
+
+private fun legacyLyricsTranslationCacheKey(trackId: Long, sourceText: String): String =
+    "auto_google_context8_v4_track_${trackId}_${legacyLyricsSourceFingerprint(sourceText)}"
 
 private fun lyricsManualTranslationKey(trackId: Long, sourceText: String): String =
-    "track_${trackId}_${sourceText.hashCode().toUInt().toString(16)}"
+    "track_${trackId}_${lyricsSourceFingerprint(sourceText)}"
+
+private fun legacyLyricsManualTranslationKey(trackId: Long, sourceText: String): String =
+    "track_${trackId}_${legacyLyricsSourceFingerprint(sourceText)}"
 
 private fun findExactDuplicateGroups(
     context: Context,
@@ -744,8 +758,12 @@ class MainActivity : ComponentActivity() {
                     }?.takeIf { it.isNotBlank() } ?: record?.plainLyrics.orEmpty()
                     if (trackId != null && sourceText.isNotBlank() && editedText.isNotBlank()) {
                         val key = lyricsManualTranslationKey(trackId, sourceText)
+                        val legacyKey = legacyLyricsManualTranslationKey(trackId, sourceText)
                         getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
-                            .edit().putString("manual_$key", editedText).apply()
+                            .edit()
+                            .putString("manual_$key", editedText)
+                            .remove("manual_$legacyKey")
+                            .apply()
                         translatedLyrics.value = editedText
                         translatedLyricsIsManual.value = true
                     }
@@ -759,8 +777,12 @@ class MainActivity : ComponentActivity() {
                     if (trackId != null && sourceText.isNotBlank()) {
                         val key = lyricsTranslationCacheKey(trackId, sourceText)
                         val manualKey = lyricsManualTranslationKey(trackId, sourceText)
+                        val legacyManualKey = legacyLyricsManualTranslationKey(trackId, sourceText)
                         val prefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
-                        prefs.edit().remove("manual_$manualKey").apply()
+                        prefs.edit()
+                            .remove("manual_$manualKey")
+                            .remove("manual_$legacyManualKey")
+                            .apply()
                         translatedLyrics.value = prefs.getString(key, null)
                         translatedLyricsIsManual.value = false
                     }
@@ -923,7 +945,14 @@ class MainActivity : ComponentActivity() {
                         val translationPrefs = getSharedPreferences("DepusicLyricsTranslations", MODE_PRIVATE)
                         val expectedLineCount = sourceText.replace("\r\n", "\n").replace('\r', '\n')
                             .split('\n').size
+                        val legacyManualCacheKey = legacyLyricsManualTranslationKey(track.id, sourceText)
                         val manualTranslation = translationPrefs.getString("manual_$manualCacheKey", null)
+                            ?: translationPrefs.getString("manual_$legacyManualCacheKey", null)?.also { legacyValue ->
+                                translationPrefs.edit()
+                                    .putString("manual_$manualCacheKey", legacyValue)
+                                    .remove("manual_$legacyManualCacheKey")
+                                    .apply()
+                            }
                         val manualTranslationValid = !manualTranslation.isNullOrBlank() &&
                             manualTranslation.replace("\r\n", "\n").replace('\r', '\n')
                                 .split('\n').size == expectedLineCount
@@ -933,7 +962,14 @@ class MainActivity : ComponentActivity() {
                             translationMessage.value = ""
                             return@launch
                         }
+                        val legacyCacheKey = legacyLyricsTranslationCacheKey(track.id, sourceText)
                         val cachedTranslation = translationPrefs.getString(cacheKey, null)
+                            ?: translationPrefs.getString(legacyCacheKey, null)?.also { legacyValue ->
+                                translationPrefs.edit()
+                                    .putString(cacheKey, legacyValue)
+                                    .remove(legacyCacheKey)
+                                    .apply()
+                            }
                         val cachedTranslationValid = !cachedTranslation.isNullOrBlank() &&
                             cachedTranslation.replace("\r\n", "\n").replace('\r', '\n')
                                 .split('\n').size == expectedLineCount
@@ -945,7 +981,10 @@ class MainActivity : ComponentActivity() {
                         }
                         if (!cachedTranslation.isNullOrBlank()) {
                             // Remove invalid automatic cache data; retain manual edits for recovery.
-                            translationPrefs.edit().remove(cacheKey).apply()
+                            translationPrefs.edit()
+                                .remove(cacheKey)
+                                .remove(legacyCacheKey)
+                                .apply()
                         }
                         translationMessage.value = "در حال آماده‌سازی ترجمه فارسی…"
                         val sourceLines = sourceText.replace("\r\n", "\n").replace('\r', '\n')
