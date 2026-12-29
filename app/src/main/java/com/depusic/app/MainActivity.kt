@@ -546,6 +546,7 @@ class MainActivity : ComponentActivity() {
     private val missingRestoreMessage = mutableStateOf("")
     private val playlistPlaybackNotice = mutableStateOf("")
     private val backupMessage = mutableStateOf("")
+    private val libraryScanMessage = mutableStateOf("Library scan has not started.")
     private var lastLibraryScanAt = 0L
     private var libraryScanJob: Job? = null
     private var playbackRestoreAttempted = false
@@ -739,6 +740,7 @@ class MainActivity : ComponentActivity() {
                     missingFilePickerLauncher.launch(arrayOf("audio/*"))
                 },
                 missingRestoreMessage = missingRestoreMessage.value,
+                libraryScanMessage = libraryScanMessage.value,
                 playlistPlaybackNotice = playlistPlaybackNotice.value,
                 onDismissPlaylistNotice = { playlistPlaybackNotice.value = "" },
                 backupMessage = backupMessage.value,
@@ -1212,6 +1214,7 @@ class MainActivity : ComponentActivity() {
 
     private fun loadLocalTracks() {
         lastLibraryScanAt = System.currentTimeMillis()
+        libraryScanMessage.value = "Scanning device audio…"
         val selectedFolderUris = folderSources.toList()
         libraryScanJob?.cancel()
         libraryScanJob = lifecycleScope.launch {
@@ -1431,6 +1434,12 @@ class MainActivity : ComponentActivity() {
             if (result != null) {
                 val tracksFound = result.first
                 val scanComplete = result.second
+                libraryScanMessage.value = when {
+                    tracksFound.isNotEmpty() && scanComplete -> "Scan complete · ${tracksFound.size} audio files found."
+                    tracksFound.isNotEmpty() -> "Found ${tracksFound.size} files. Some folders could not be read; missing-file detection was paused."
+                    scanComplete -> "Scan complete · no audio files found. Check that music access is allowed and files are stored locally."
+                    else -> "No files could be confirmed. Check audio permission and selected-folder access, then rescan."
+                }
                 val hasAudioAccess = ContextCompat.checkSelfPermission(
                     this@MainActivity, audioPermission()
                 ) == PackageManager.PERMISSION_GRANTED
@@ -1450,6 +1459,8 @@ class MainActivity : ComponentActivity() {
                 missingTracks.clear()
                 missingTracks.addAll(updatedMissing)
                 restorePlaybackStateIfReady()
+            } else {
+                libraryScanMessage.value = "Scan could not complete. Check music permission and selected folders."
             }
         }
     }
@@ -1762,6 +1773,7 @@ private fun DepusicApp(
     onRemoveMissingTrack: (Uri) -> Unit,
     onRestoreMissingTrack: (Uri) -> Unit,
     missingRestoreMessage: String,
+    libraryScanMessage: String,
     playlistPlaybackNotice: String,
     onDismissPlaylistNotice: () -> Unit,
     backupMessage: String,
@@ -2358,11 +2370,16 @@ private fun DepusicApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            if (showFavoritesOnly) "${visibleTracks.size} favorite tracks" else "${libraryTracks.size} local tracks",
-                            color = Muted,
-                            fontSize = 12.sp
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (showFavoritesOnly) "${visibleTracks.size} favorite tracks" else "${libraryTracks.size} local tracks",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            if (libraryScanMessage.isNotBlank()) {
+                                Text(libraryScanMessage, color = Muted, fontSize = 10.sp, maxLines = 2)
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (showFavoritesOnly) "All songs" else "Favorites (${favorites.size})",
